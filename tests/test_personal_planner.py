@@ -208,8 +208,9 @@ def test_cannot_invent_onsite_date_for_remote_course():
 
 
 @pytest.mark.parametrize("formation,extra", [
-    ("A3P", {}), ("SSIAP1", {}), ("SSIAP2", {}), ("SSIAP3", {}),
-    ("SST", {}), ("APS", {"apsPlanningMode": "full_presentiel"}),
+    ("A3P", {}), ("SSIAP", {}), ("SSIAP1", {}), ("SSIAP2", {}), ("SSIAP3", {}),
+    ("SSIAP 2", {}), ("Recyclage SSIAP3", {}), ("Remise à niveau SSIAP 1", {}),
+    ("AFC_APS_SSIAP", {}), ("SST", {}), ("APS", {"apsPlanningMode": "full_presentiel"}),
 ])
 def test_known_onsite_courses_keep_their_start(formation, extra):
     session = {"id": "s", "formation": formation, "date_debut": "04/01/2027", **extra}

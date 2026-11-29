@@ -353,7 +353,8 @@ def training_events(sessions, modality_range):
             # A general start is safe only for explicitly on-site courses with
             # no recorded distance-learning period. Never invent a mixed-course start.
             onsite_only = (s.get("apsPlanningMode") == "full_presentiel"
-                           or formation.upper() in {"A3P", "SSIAP1", "SSIAP2", "SSIAP3", "SST"})
+                           or formation.upper() in {"A3P", "SST"}
+                           or "SSIAP" in formation.upper())
             if not presentiel and onsite_only and not (
                 s.get("remote_start") or s.get("despElearningStart")
                 or modality_range(s, "elearning")

@@ -19,7 +19,7 @@
     transport:{label:'Transports',icon:'plane',color:'#4b9b9e'},personal:{label:'Rendez-vous / événement',icon:'calendar',color:'#8674b9'},
     restaurant:{label:'Restaurant',icon:'restaurant',color:'#bd6c55'},
     professional:{label:'Rendez-vous pro',icon:'work',color:'#647a9a'},task:{label:'À faire',icon:'task',color:'#82914c'},
-    training_start:{label:'Début de formation',icon:'work',color:'#4b929e'},training_onsite:{label:'Début de présentiel',icon:'work',color:'#6575bd'},
+    training_onsite:{label:'Début de formation en présentiel',icon:'work',color:'#6575bd'},
     training_end:{label:'Fin de formation',icon:'work',color:'#6b9a71'},training_exam:{label:'Examen',icon:'work',color:'#bc8f37'},
     location:{label:'Lieu / séjour',icon:'pin',color:'#7c65bc'},shopping:{label:'Liste de courses',icon:'bag',color:'#78a489'},note:{label:'Note',icon:'note',color:'#b39b6e'}
   };

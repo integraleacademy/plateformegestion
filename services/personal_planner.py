@@ -344,12 +344,21 @@ def training_events(sessions, modality_range):
     for s in sessions:
         if not isinstance(s, dict) or not s.get("id") or s.get("cancelled") or s.get("canceled") or s.get("status") in {"cancelled", "canceled", "annulee"}:
             continue
-        presencial = modality_range(s, "presentiel")
-        presentiel = (presencial or {}).get("start") or s.get("date_presentiel_debut") or s.get("despPresentielStart")
-        # Only infer an on-site start for a course explicitly known to be on site.
-        if not presentiel and (s.get("apsPlanningMode") == "full_presentiel" or str(s.get("formation", "")).upper() in {"SSIAP1", "SSIAP2", "SSIAP3", "SST"}):
-            presentiel = s.get("date_debut")
         formation = str(s.get("formation") or "Formation")
+        presentiel = None
+        cleared = s.get("catalogue_cleared_periods") or ()
+        if not {"onsite_start", "onsite_end"}.intersection(cleared):
+            presencial = modality_range(s, "presentiel")
+            presentiel = (presencial or {}).get("start") or s.get("date_presentiel_debut") or s.get("despPresentielStart")
+            # A general start is safe only for explicitly on-site courses with
+            # no recorded distance-learning period. Never invent a mixed-course start.
+            onsite_only = (s.get("apsPlanningMode") == "full_presentiel"
+                           or formation.upper() in {"A3P", "SSIAP1", "SSIAP2", "SSIAP3", "SST"})
+            if not presentiel and onsite_only and not (
+                s.get("remote_start") or s.get("despElearningStart")
+                or modality_range(s, "elearning")
+            ):
+                presentiel = s.get("date_debut")
         is_director = formation.upper() in {"DIRIGEANT", "DESP"}
         address = str(s.get("salle") or s.get("room") or "")
         venue = str({"PARIS": "Paris", "PUGET": "Puget"}.get(str(s.get("dirigeant_location", "")).upper(), "") or s.get("dirigeant_location_label") or "")
@@ -357,8 +366,7 @@ def training_events(sessions, modality_range):
             venue = next((label for key, label in (("paris", "Paris"), ("puget", "Puget")) if key in address.lower()), "")
         heading = ("Dirigeant" if formation.upper() == "DIRIGEANT" else formation) + (" · " + (venue or "Lieu à préciser") if is_director else "")
         milestones = {}
-        for key, label, value in (("training_start", "Début formation", s.get("date_debut")),
-                                  ("training_onsite", "Début présentiel", presentiel),
+        for key, label, value in (("training_onsite", "Début formation en présentiel", presentiel),
                                   ("training_end", "Fin formation", s.get("date_fin")),
                                   ("training_exam", "Examen", s.get("date_exam"))):
             value = normalize(value)
@@ -368,8 +376,6 @@ def training_events(sessions, modality_range):
             keys = [key for key, _ in entries]
             key = "training_exam" if "training_exam" in keys else keys[0]
             label = " / ".join(label for _, label in entries)
-            if keys == ["training_start", "training_onsite"]:
-                label = "Début formation en présentiel"
             result.append({"id": "session:" + str(s["id"]) + ":" + key, "kind": key, "milestones": keys,
                            "title": heading + " · " + label, "venue": venue,
                            "formation": formation,

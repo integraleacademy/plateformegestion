@@ -189,7 +189,10 @@ def test_training_is_live_read_only_projection_and_formats(planner):
     sessions["sessions"] = [{"id": "desp", "formation": "DESP", "date_debut": "04/01/2027", "date_fin": "2027-02-18", "date_exam": "19/02/2027", "onsite": {"start": "2027-02-08"}}]
     before = json.dumps(sessions, sort_keys=True)
     result = data(client)
-    assert len(result["training"]) == 4
+    assert len(result["training"]) == 3
+    assert {(r["kind"], r["start"]) for r in result["training"]} == {
+        ("training_onsite", "2027-02-08"), ("training_end", "2027-02-18"), ("training_exam", "2027-02-19")
+    }
     assert all(r["readonly"] and r["url"] == "/sessions/desp" for r in result["training"])
     assert json.dumps(sessions, sort_keys=True) == before
     sessions["sessions"][0]["date_exam"] = "2027-02-20"
@@ -199,9 +202,30 @@ def test_training_is_live_read_only_projection_and_formats(planner):
 
 def test_cannot_invent_onsite_date_for_remote_course():
     records = training_events([{"id": "1", "formation": "APS", "date_debut": "2027-01-01", "apsPlanningMode": "elearning_presentiel"}], lambda s, m: None)
-    assert [r["kind"] for r in records] == ["training_start"]
+    assert records == []
     records = training_events([{"id": "2", "formation": "DESP", "date_debut": "2027-01-01", "despPresentielStart": "2027-02-01"}], lambda s, m: None)
-    assert next(r for r in records if r["kind"] == "training_onsite")["start"] == "2027-02-01"
+    assert [(r["kind"], r["start"]) for r in records] == [("training_onsite", "2027-02-01")]
+
+
+@pytest.mark.parametrize("formation,extra", [
+    ("A3P", {}), ("SSIAP", {}), ("SSIAP1", {}), ("SSIAP2", {}), ("SSIAP3", {}),
+    ("SSIAP 2", {}), ("Recyclage SSIAP3", {}), ("Remise à niveau SSIAP 1", {}),
+    ("AFC_APS_SSIAP", {}), ("SST", {}), ("APS", {"apsPlanningMode": "full_presentiel"}),
+])
+def test_known_onsite_courses_keep_their_start(formation, extra):
+    session = {"id": "s", "formation": formation, "date_debut": "04/01/2027", **extra}
+    events = training_events([session], lambda s, m: None)
+    assert [(r["kind"], r["start"]) for r in events] == [("training_onsite", "2027-01-04")]
+
+
+def test_onsite_start_not_inferred_for_remote_or_cleared_period():
+    sessions = [
+        {"id": "remote", "formation": "A3P", "date_debut": "2027-01-04", "remote_start": "2027-01-04"},
+        {"id": "cleared", "formation": "DESP", "date_debut": "2027-01-04",
+         "despPresentielStart": "2027-02-08", "catalogue_cleared_periods": ["onsite_start"]},
+        {"id": "unknown", "formation": "VTC", "date_debut": "2027-01-04"},
+    ]
+    assert training_events(sessions, lambda s, m: None) == []
 
 
 def test_session_failure_does_not_hide_personal_data(tmp_path):
@@ -254,7 +278,7 @@ def test_full_app_card_guard_zoom_and_session_import(tmp_path, monkeypatch):
     page = client.get(ROOT).get_data(as_text=True)
     assert "global-default-zoom" not in page
     result = client.get(ROOT + "/data?year=2027").json
-    assert len(result["training"]) == 4
+    assert len(result["training"]) == 3
     assert next(r for r in result["training"] if r["kind"] == "training_onsite")["start"] == "2027-01-10"
 
 
@@ -322,7 +346,7 @@ def test_independent_booking_supports_change_and_not_needed(planner, kind):
 @pytest.mark.parametrize("formation", ["SSIAP1", "SSIAP 2", "RECYCLAGE SSIAP3", "Remise à niveau SSIAP 1"])
 def test_all_ssiap_milestones_are_red(formation):
     events = training_events([{"id": "s", "formation": formation, "date_debut": "2027-01-01", "date_fin": "2027-01-10", "date_exam": "2027-01-11"}], lambda s, m: {"start": "2027-01-02"})
-    assert len(events) == 4
+    assert len(events) == 3
     assert all(r["ssiap"] and event_color(r) == SSIAP_RED for r in events)
     assert event_color({"kind": "professional", "title": "Réunion SSIAP"}) == SSIAP_RED
     assert event_color({"kind": "training_exam", "title": "Examen APS"}) != SSIAP_RED
@@ -445,7 +469,7 @@ def test_shopping_lists_persist_rename_and_move_items_without_cross_list_changes
 @pytest.mark.parametrize("venue", ["PARIS", "PUGET"])
 def test_director_has_site_in_every_calendar_milestone(venue):
     events = training_events([{"id":"director", "formation":"DIRIGEANT", "dirigeant_location":venue, "date_debut":"2027-01-01", "date_fin":"2027-02-10", "date_exam":"2027-02-11", "despPresentielStart":"2027-02-01"}], lambda s,m: None)
-    assert len(events) == 4
+    assert len(events) == 3
     assert all("Dirigeant · " + venue.title() in r["title"] for r in events)
 
 
@@ -454,7 +478,7 @@ def test_coincident_training_start_and_onsite_are_one_event_per_session():
     events = training_events(sessions, lambda s,m: {"start":"2027-01-01"})
     starts = [r for r in events if r["start"] == "2027-01-01"]
     assert len(starts) == 2
-    assert all(r["milestones"] == ["training_start","training_onsite"] for r in starts)
+    assert all(r["milestones"] == ["training_onsite"] for r in starts)
     assert all("Début formation en présentiel" in r["title"] for r in starts)
     assert len({r["id"] for r in starts}) == 2
 

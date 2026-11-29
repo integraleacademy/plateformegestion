@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as directory:
     @app.before_request
     def login_fixture():
         session['admin_logged'] = True
-    register(app, directory, lambda: {'sessions': [{'id': 'training-test', 'formation': 'APS', 'date_debut': '2026-11-12'}]}, lambda s, m: None)
+    register(app, directory, lambda: {'sessions': [{'id': 'training-test', 'formation': 'APS', 'date_debut': '2026-11-11', 'apsPlanningMode': 'elearning_presentiel', 'date_presentiel_debut': '2026-11-12'}]}, lambda s, m: None)
     server = make_server('127.0.0.1', 0, app)
     print('http://127.0.0.1:' + str(server.server_port), flush=True)
     server.serve_forever()
@@ -113,8 +113,10 @@ const check = label => { passed.push(label); console.log('PASS',label); };
   await chip(appointment,'2026-11-14').dragTo(day('2026-11-14'),{targetPosition:{x:30,y:25}});
   await page.waitForTimeout(450);
   assert.equal((await record(appointment)).revision,before.revision);
-  const training = page.locator('.event-chip[data-event^="session:"]');
+  assert.equal(await day('2026-11-11').locator('.event-chip[data-event^="session:"]').count(),0,'Le début à distance doit être masqué');
+  const training = day('2026-11-12').locator('.event-chip[data-event="session:training-test:training_onsite"]');
   assert.equal(await training.getAttribute('draggable'),'false');
+  assert.equal(await page.locator('[data-filter="training_start"]').count(),0,'Le filtre distanciel doit disparaître');
   check('Dates incohérentes refusées, dépôt au même endroit sans écriture, formations en lecture seule');
 
   assert.equal((await api('/records/' + appointment,'PUT',{...before,notes:'Modifié sur un autre appareil'})).status,200);

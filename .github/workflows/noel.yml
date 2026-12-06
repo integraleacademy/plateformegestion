@@ -25,17 +25,18 @@ jobs:
       - run: python -m py_compile app.py services/noel_wishlist.py
       - run: python -m unittest discover -s tests -p test_noel_wishlist.py -v
 
-      - name: Verify the 18 local photos
+      - name: Verify all local gift photos
         run: |
           python - <<'PY'
           from PIL import Image
           from pathlib import Path
           import json
           gifts = json.loads(Path("services/noel_catalogue.json").read_text())
-          assert len(gifts) == 18
+          assert len(gifts) >= 22
           for gift in gifts:
               with Image.open(Path("static/noel2026") / (gift["id"] + ".jpg")) as photo:
                   assert photo.width >= 100 and photo.height >= 100
                   photo.verify()
-          print("18 local photos validated")
+          print(f"{len(gifts)} local photos validated")
           PY
+

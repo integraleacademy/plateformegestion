@@ -216,5 +216,54 @@
     "group": false,
     "icon": "✦",
     "price_label": "10 € à 150 €"
+  },
+  {
+    "id": "fermob-balad-orange",
+    "title": "Lampe baladeuse Balad² H.38 cm",
+    "brand": "Fermob",
+    "category": "Jardin & piscine",
+    "note": "Coloris ORANGE CONFITE impérativement · hauteur 38 cm · réf. 3623E2",
+    "url": "https://www.fermob.com/fr/lampe-baladeuse-balad2-lampe-h-38-cm.html",
+    "price": 16900,
+    "image": "https://www.smow.com/pics/w3840/b31f8e3f/fm-051-000/fermob-balad2-akkuleuchte-38-cm-kandierte-orange.jpg",
+    "group": true,
+    "icon": "✦"
+  },
+  {
+    "id": "fermob-alto-orange",
+    "title": "Plateau Alto 53 × 38,5 cm",
+    "brand": "Fermob",
+    "category": "Jardin & piscine",
+    "note": "Coloris ORANGE CONFITE impérativement · grand format · réf. 3170E2",
+    "url": "https://www.fermob.com/fr/plateau-alto-plateau-53-x-38-5-cm.html",
+    "price": 9900,
+    "image": "https://www.lecedrerouge.com/media/catalog/product/p/l/plateau_alto_de_fermob_orange_confite.png?optimize=medium&fit=bounds&height=873&width=840&format=jpeg",
+    "group": false,
+    "icon": "▱"
+  },
+  {
+    "id": "hippo-saint-tropez",
+    "title": "Bouée gonflable XXL Saint-Tropez",
+    "brand": "HIPPO",
+    "category": "Jardin & piscine",
+    "note": "Riviera Sun · Ø 125 cm · motif palmiers et cocktails",
+    "url": "https://myhippoplace.fr/collections/bouees-gonflables/products/bouee-saint-tropez",
+    "price": 7900,
+    "image": "https://cdn.shopify.com/s/files/1/0784/3587/6887/files/bouee_saint_tropez.png?v=1789656449",
+    "group": false,
+    "icon": "◯"
+  },
+  {
+    "id": "classy-orange",
+    "title": "Serviettes de piscine Classy orange",
+    "brand": "Le Comptoir de la Plage",
+    "category": "Jardin & piscine",
+    "note": "ORANGE impérativement · éponge velours · 90 × 180 cm · quantité au choix",
+    "url": "https://www.lecomptoirdelaplage.com/collections/serviette-bain/products/serviette-de-bain-classy?variant=46380703973705",
+    "price": 3990,
+    "price_label": "39,90 € / serviette",
+    "image": "https://cdn.shopify.com/s/files/1/0514/6437/2386/products/serviette-de-bain-eponge-velours-unie-classy-orange-taille-90x180cm.jpg?v=1769600164",
+    "group": false,
+    "icon": "▤"
   }
 ]

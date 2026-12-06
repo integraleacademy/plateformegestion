@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from urllib.parse import urlparse
 from flask import Blueprint, request, render_template, jsonify, make_response, abort, url_for
 
-CATEGORIES = ("Cuisine", "Arts de la table", "Rangement", "Gourmandises", "Expériences")
+CATEGORIES = ("Cuisine", "Arts de la table", "Rangement", "Gourmandises", "Expériences", "Jardin & piscine")
 COOKIE = "noel_2026_guest"
 OWNER_COOKIE = "noel_2026_owner"
 COOKIE_PATH = "/noel"

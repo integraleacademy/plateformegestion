@@ -8,7 +8,7 @@ import hmac
 import json
 from contextlib import contextmanager
 from urllib.parse import urlparse
-from flask import Blueprint, request, render_template, jsonify, make_response, abort
+from flask import Blueprint, request, render_template, jsonify, make_response, abort, url_for
 
 CATEGORIES = ("Cuisine", "Arts de la table", "Rangement", "Gourmandises", "Expériences")
 COOKIE = "noel_2026_guest"
@@ -56,6 +56,14 @@ def install_noel(app, data_dir, is_platform_admin):
         items = {key: dict(item) for key, item in catalog_by_id.items()}
         for row in conn.execute("SELECT id,item FROM catalogue ORDER BY rowid"):
             items[row["id"]] = json.loads(row["item"])
+        for item in items.values():
+            # Only use a local photo if it corresponds to the original catalogue image.
+            base = catalog_by_id.get(item["id"], {})
+            filename = "noel2026/" + item["id"] + ".jpg"
+            if item.get("image") and item.get("image") == base.get("image") and os.path.isfile(os.path.join(app.static_folder, filename)):
+                item["display_image"] = url_for("static", filename=filename)
+            else:
+                item["display_image"] = item.get("image", "")
         return list(items.values())
 
     def sign(conn, role, identity):
@@ -115,9 +123,11 @@ def install_noel(app, data_dir, is_platform_admin):
 
     @bp.get("")
     @bp.get("/")
+    @bp.get("/famille")
     def index():
+        family = request.path.rstrip("/").endswith("/famille")
         with database() as conn:
-            visitor = guest(conn)
+            visitor = guest(conn) if family else None
             items = catalog(conn)
             # Critically, a recipient/anonymous view never queries or serializes reservations.
             if visitor:
@@ -130,7 +140,7 @@ def install_noel(app, data_dir, is_platform_admin):
                     g["people"] = [{"name":r["name"],"amount":r["amount"],"mode":r["mode"]} for r in rows]
                     g["mine"] = any(r["visitor"] == visitor for r in rows)
                     g["in_group"] = bool(rows and not full)
-            return render_template("noel_2026.html", items=items, categories=CATEGORIES, guest=bool(visitor), owner=owner_view(conn), manage=False, authorized=False, invite=None)
+            return render_template("noel_2026.html", items=items, categories=CATEGORIES, guest=bool(visitor), owner=owner_view(conn), manage=False, authorized=False, invite=None, family=family)
 
     @bp.post("/invitation")
     def invitation():
@@ -139,7 +149,11 @@ def install_noel(app, data_dir, is_platform_admin):
         with database() as conn:
             if owner_view(conn):
                 return error("Mode surprise : les réservations restent masquées sur ton accès.", 403)
-            if not isinstance(token,str) or len(token)>100 or not hmac.compare_digest(token.encode(), setting(conn,"invite").encode()):
+            accepted = [setting(conn,"invite")]
+            configured = os.environ.get("NOEL_FAMILY_INVITE")
+            if configured:
+                accepted.append(configured)
+            if not isinstance(token,str) or len(token)>100 or not any(hmac.compare_digest(token.encode(), candidate.encode()) for candidate in accepted):
                 return error("Invitation invalide. Demande le lien original.", 403)
             visitor = identity(conn,"guest") or secrets.token_hex(16)
             return signed_cookie(make_response(jsonify(ok=True)), COOKIE, sign(conn,"guest",visitor))
@@ -148,7 +162,7 @@ def install_noel(app, data_dir, is_platform_admin):
     def manage():
         with database() as conn:
             authorized = bool(identity(conn,"owner"))
-            return render_template("noel_2026.html", items=catalog(conn) if authorized else [], categories=CATEGORIES, guest=False, owner=True, manage=True, authorized=authorized, invite=setting(conn,"invite") if authorized else None)
+            return render_template("noel_2026.html", items=catalog(conn) if authorized else [], categories=CATEGORIES, guest=False, owner=True, manage=True, authorized=authorized, invite=(os.environ.get("NOEL_FAMILY_INVITE") or setting(conn,"invite")) if authorized else None, family=False)
 
     @bp.post("/gestion/connexion")
     def owner_login():

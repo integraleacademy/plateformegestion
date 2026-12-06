@@ -32,8 +32,8 @@ class NoelTests(unittest.TestCase):
     def test_owner_never_gets_state_and_full_conflicts(self):
         self.assertEqual(self.post(self.a,{"id":"toast","name":"SecretDonor","mode":"full"}).status_code,200)
         self.assertEqual(self.post(self.b,{"id":"toast","name":"Other","mode":"full"}).status_code,409)
-        self.assertIn(b"SecretDonor",self.b.get("/noel").data)
-        for path in ("/noel","/noel/gestion"):
+        self.assertIn(b"SecretDonor",self.b.get("/noel/famille").data)
+        for path in ("/noel","/noel/famille","/noel/gestion"):
             result=self.owner.get(path)
             self.assertEqual(result.status_code,200)
             self.assertNotIn(b"SecretDonor",result.data)
@@ -50,9 +50,9 @@ class NoelTests(unittest.TestCase):
         self.assertEqual(self.post(self.b,{"id":"robot","name":"Two","mode":"group","amount":9999}).status_code,200)
         observer=self.app.test_client()
         self.assertEqual(observer.post("/noel/invitation",json={"token":self.invite},headers=self.headers).status_code,200)
-        self.assertIn("Déjà réservé".encode(),observer.get("/noel").data)
+        self.assertIn("Déjà réservé".encode(),observer.get("/noel/famille").data)
         with self.b.session_transaction() as s:s["admin"]=True
-        self.assertNotIn("Déjà réservé".encode(),self.b.get("/noel").data)
+        self.assertNotIn("Déjà réservé".encode(),self.b.get("/noel/famille").data)
         self.assertEqual(self.post(self.b,{"id":"robot","action":"cancel"}).status_code,403)
     def test_anonymous(self):
         anonymous=self.app.test_client()
@@ -60,10 +60,25 @@ class NoelTests(unittest.TestCase):
         self.assertEqual(self.post(anonymous,{"id":"robot","name":"Fake","mode":"full"}).status_code,403)
         self.assertEqual(anonymous.post("/noel/invitation",json={"token":"bad"},headers=self.headers).status_code,403)
         self.assertEqual(self.a.post("/noel/reservation",json={"id":"toast","name":"Bad","mode":"full"}).status_code,403)
+    def test_shared_link_and_safe_preview(self):
+        with patch.dict(os.environ, {"NOEL_FAMILY_INVITE":"configured-family-test"}):
+            newcomer=self.app.test_client()
+            self.assertEqual(newcomer.post("/noel/invitation",json={"token":"configured-family-test"},headers=self.headers).status_code,200)
+            family=newcomer.get("/noel/famille")
+            self.assertIn("Je réserve ce cadeau".encode(),family.data)
+            self.assertIn("Confirmer ma réservation".encode(),family.data)
+            self.assertEqual(self.post(newcomer,{"id":"toast","name":"SecretDonor","mode":"full"}).status_code,200)
+            self.assertNotIn(b"SecretDonor",newcomer.get("/noel").data)
+            self.assertNotIn(b"SecretDonor",self.owner.get("/noel/famille").data)
+            self.assertNotIn(b"configured-family-test",newcomer.get("/noel").data)
+        import json
+        with open("services/noel_catalogue.json",encoding="utf-8") as f: catalogue=json.load(f)
+        self.assertEqual(len(catalogue),18)
+        self.assertTrue(all(g.get("image") and (g.get("price") or g.get("price_label")) for g in catalogue))
     def test_owner_can_edit_without_status(self):
         self.assertEqual(self.owner.post("/noel/gestion/cadeau",headers=self.headers,json={"id":"","title":"New gift","brand":"Brand","note":"","category":"Cuisine","url":"https://example.com/","price":1500,"group":False}).status_code,200)
         self.assertIn(b"New gift",self.owner.get("/noel").data)
-        self.assertIn(b"New gift",self.a.get("/noel").data)
+        self.assertIn(b"New gift",self.a.get("/noel/famille").data)
 
 if __name__=="__main__":
     unittest.main()

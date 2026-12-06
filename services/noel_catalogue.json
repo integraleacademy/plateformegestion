@@ -1,13 +1,13 @@
 [
   {
     "id": "console",
-    "title": "Bac de préparation des repas",
+    "title": "Console de préparation des repas n°5",
     "brand": "Frankfurter Brett",
     "category": "Cuisine",
-    "note": "CONSOLE 15 · couleur ACIER · bacs transparents",
+    "note": "ACIER INOXYDABLE impérativement · 5 bacs transparents avec couvercles · disponibilité à vérifier",
     "url": "https://frankfurter-brett.de/fr/products/console-15",
-    "price": null,
-    "image": "",
+    "price": 8100,
+    "image": "https://frankfurter-brett.de/cdn/shop/files/KONSOLE_5_D5_EDELSTAHL_KSCLEAR_1x_d1413784-3a9c-4e43-ac4b-1cc349772b02.jpg?v=1716326529&width=1000",
     "group": true,
     "icon": "✦"
   },
@@ -19,7 +19,7 @@
     "note": "BTA845 · 4 fentes extra-larges",
     "url": "https://www.sageappliances.com/fr-fr/product/bta845",
     "price": 19990,
-    "image": "https://assets-dam.foodthinkers.com/ZKCA55LU/at/575gtnn8kxcsx3463qc6j/STA845_BSS_EMEA_Product_Front_View_01_RGB_v1.png?format=png&height=1300%3Fpdp&width=1300",
+    "image": "https://assets-dam.foodthinkers.com/ZKCA55LU/at/575gtnn8kxcsx3463qc6j/STA845_BSS_EMEA_Product_Front_View_01_RGB_v1.png?format=png&width=1000",
     "group": true,
     "icon": "▤"
   },
@@ -31,7 +31,7 @@
     "note": "5KSM70SHXEAC · BEIGE / crème impérativement",
     "url": "https://www.boulanger.com/ref/1191853",
     "price": 59999,
-    "image": "",
+    "image": "https://www.magnumhome.cz/Magnum/media/static-media/4692cdd6-735e-4c78-b66b-177c0bc30056%40w1920.jpg",
     "group": true,
     "icon": "◉"
   },
@@ -43,7 +43,7 @@
     "note": "49 × 35 × 6,3 cm · poignées intégrées",
     "url": "https://couteauxduchef.com/products/plateau-service-rectangulaire-poignees-continanta-poignees-bois-chene-490x350x63mm-p28004",
     "price": 7590,
-    "image": "",
+    "image": "https://www.baur.de/_next/image?q=75&url=https%3A%2F%2Fbilder.baur.de%2Fi%2Fempiriecom%2Fcad02a2a50624abae429701d8c3df88c%3F%24format_dv_desk_132%24&w=3840",
     "group": false,
     "icon": "▱"
   },
@@ -52,10 +52,10 @@
     "title": "Plateau de service rond en chêne",
     "brand": "Continenta",
     "category": "Arts de la table",
-    "note": "Modèle rond en bois de chêne",
+    "note": "Bois de chêne massif · Ø 38 × 5,4 cm",
     "url": "https://couteauxduchef.com/products/plateau-service-rond-continenta-chene-38x54cm-p28009",
-    "price": null,
-    "image": "",
+    "price": 8590,
+    "image": "https://cdn.couteaux-du-chef.fr/127701/plateau-service-rond-continenta-chene-38x54cm.jpg",
     "group": false,
     "icon": "◯"
   },
@@ -66,8 +66,8 @@
     "category": "Arts de la table",
     "note": "31 × 12 cm · bord droit",
     "url": "https://couteauxduchef.com/collections/ustensiles-service-continenta-bois-c2295/products/saladier-rond-bord-droit-continenta-bois-chene-31x12cm-p16726",
-    "price": null,
-    "image": "",
+    "price": 8490,
+    "image": "https://www.svijet-svjetiljki.hr/continenta-c4136-drvena-zdjela-31x12-cm-hrast-img-gg239-fd-2.jpg",
     "group": false,
     "icon": "◡"
   },
@@ -76,12 +76,13 @@
     "title": "Envie Le Banquet – L’Escapade du déjeuner",
     "brand": "Bonaloi",
     "category": "Expériences",
-    "note": "Bon cadeau restaurant · impérativement le midi",
+    "note": "L’Escapade du déjeuner · lundi à vendredi, le midi · tarif par personne, montant du bon à choisir",
     "url": "https://bonaloi.com/fr/bons-cadeaux/",
-    "price": null,
-    "image": "",
-    "group": true,
-    "icon": "♧"
+    "price": 3700,
+    "image": "https://lebanquet.paris/wp-content/uploads/2025/08/devanture-envie.jpg",
+    "group": false,
+    "icon": "♧",
+    "price_label": "37 € / personne"
   },
   {
     "id": "couverts",
@@ -197,9 +198,9 @@
     "brand": "La belle-iloise",
     "category": "Gourmandises",
     "note": "Lot de 4 boîtes de 60 g",
-    "url": "https://www.labelleiloise.fr/fr/tartinables-sardines-0184",
+    "url": "https://www.labelleiloise.fr/fr/creme-de-sardine-au-whisky-4-boites-de-60g-885.html",
     "price": 1085,
-    "image": "",
+    "image": "https://www.labelleiloise.fr/4414-large_default/creme-de-sardine-au-whisky-4-boites-de-60g.jpg",
     "group": false,
     "icon": "≈"
   },
@@ -208,11 +209,12 @@
     "title": "Bon d’achat UNDIZ",
     "brand": "Undiz",
     "category": "Expériences",
-    "note": "Montant au choix · carte cadeau",
+    "note": "Carte cadeau · montant au choix (photo : exemple de 50 €)",
     "url": "https://www.undiz.com/fr/c/cartes-cadeaux/",
     "price": null,
-    "image": "",
+    "image": "https://images.undiz.com/on/demandware.static/-/Sites-ZLIN-master/default/dwb0f97dad/Cartes%20cadeaux/Cartes%20cadeaux%20format%20tous%20device/CARTE_50_26.jpg?sh=1190&sw=1000",
     "group": false,
-    "icon": "✦"
+    "icon": "✦",
+    "price_label": "10 € à 150 €"
   }
 ]

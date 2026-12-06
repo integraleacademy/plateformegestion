@@ -21,29 +21,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install Flask==3.0.3
+      - run: pip install Flask==3.0.3 Pillow
       - run: python -m py_compile app.py services/noel_wishlist.py
       - run: python -m unittest discover -s tests -p test_noel_wishlist.py -v
 
-  download_photos_once:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/noel-simple-photos' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: feature/noel-simple-photos
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install requests Pillow
-      - run: python scripts/noel_download_photos.py
-      - run: |
-          git add static/noel2026
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Cache verified Christmas product photos locally"
-          git push origin HEAD:feature/noel-simple-photos
+      - name: Verify the 18 local photos
+        run: |
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import json
+          gifts = json.loads(Path("services/noel_catalogue.json").read_text())
+          assert len(gifts) == 18
+          for gift in gifts:
+              with Image.open(Path("static/noel2026") / (gift["id"] + ".jpg")) as photo:
+                  assert photo.width >= 100 and photo.height >= 100
+                  photo.verify()
+          print("18 local photos validated")
+          PY

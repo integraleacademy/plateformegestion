@@ -48,7 +48,9 @@ class NoelTests(unittest.TestCase):
         self.assertEqual(self.post(self.a,{"id":"robot","name":"One","mode":"group","amount":50000}).status_code,200)
         self.assertEqual(self.post(self.b,{"id":"robot","name":"Two","mode":"group","amount":10000}).status_code,409)
         self.assertEqual(self.post(self.b,{"id":"robot","name":"Two","mode":"group","amount":9999}).status_code,200)
-        self.assertIn("Déjà réservé".encode(),self.b.get("/noel").data)
+        observer=self.app.test_client()
+        self.assertEqual(observer.post("/noel/invitation",json={"token":self.invite},headers=self.headers).status_code,200)
+        self.assertIn("Déjà réservé".encode(),observer.get("/noel").data)
         with self.b.session_transaction() as s:s["admin"]=True
         self.assertNotIn("Déjà réservé".encode(),self.b.get("/noel").data)
         self.assertEqual(self.post(self.b,{"id":"robot","action":"cancel"}).status_code,403)

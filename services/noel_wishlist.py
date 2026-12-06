@@ -53,7 +53,7 @@ def install_noel(app, data_dir, is_platform_admin):
         return conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0]
 
     def catalog(conn):
-        items = dict(catalog_by_id)
+        items = {key: dict(item) for key, item in catalog_by_id.items()}
         for row in conn.execute("SELECT id,item FROM catalogue ORDER BY rowid"):
             items[row["id"]] = json.loads(row["item"])
         return list(items.values())

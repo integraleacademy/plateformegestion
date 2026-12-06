@@ -73,7 +73,8 @@ class NoelTests(unittest.TestCase):
             self.assertNotIn(b"configured-family-test",newcomer.get("/noel").data)
         import json
         with open("services/noel_catalogue.json",encoding="utf-8") as f: catalogue=json.load(f)
-        self.assertEqual(len(catalogue),18)
+        self.assertEqual(len(catalogue),22)
+        self.assertEqual(len({g['id'] for g in catalogue}),22)
         self.assertTrue(all(g.get("image") and (g.get("price") or g.get("price_label")) for g in catalogue))
     def test_owner_can_edit_without_status(self):
         self.assertEqual(self.owner.post("/noel/gestion/cadeau",headers=self.headers,json={"id":"","title":"New gift","brand":"Brand","note":"","category":"Cuisine","url":"https://example.com/","price":1500,"group":False}).status_code,200)

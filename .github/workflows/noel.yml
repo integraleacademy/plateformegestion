@@ -25,17 +25,40 @@ jobs:
       - run: python -m py_compile app.py services/noel_wishlist.py
       - run: python -m unittest discover -s tests -p test_noel_wishlist.py -v
 
-      - name: Verify the 18 local photos
+      - name: Verify the 22 local photos
         run: |
           python - <<'PY'
           from PIL import Image
           from pathlib import Path
           import json
           gifts = json.loads(Path("services/noel_catalogue.json").read_text())
-          assert len(gifts) == 18
+          assert len(gifts) == 22
           for gift in gifts:
               with Image.open(Path("static/noel2026") / (gift["id"] + ".jpg")) as photo:
                   assert photo.width >= 100 and photo.height >= 100
                   photo.verify()
-          print("18 local photos validated")
+          print("22 local photos validated")
           PY
+
+  import_new_photos:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/noel-jardin-piscine' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/noel-jardin-piscine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests Pillow
+      - run: python scripts/noel_import_new_photos.py
+      - run: |
+          git add services/noel_catalogue.json static/noel2026
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Import exact product photos for garden and pool gifts"
+          git push origin HEAD:feature/noel-jardin-piscine

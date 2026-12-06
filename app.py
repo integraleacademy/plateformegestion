@@ -42,6 +42,7 @@ from werkzeug.utils import secure_filename
 from yousign_service import YousignClient, YousignError, detect_yousign_environment, get_yousign_config, is_yousign_configured, mask_phone_number, normalizeFrenchPhoneNumber, sanitize_yousign_external_id, test_yousign_connection, yousign_config_diagnostics, yousign_service_access_message
 
 from prospecting import prospecting_bp
+from services.noel_wishlist import install_noel
 from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
@@ -111,6 +112,7 @@ app.secret_key = os.environ.get("SECRET_KEY", "change-me")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", "/mnt/data")
 os.makedirs(DATA_DIR, exist_ok=True)
+install_noel(app, DATA_DIR, lambda: is_admin_session_valid())
 SHORTCUTS_DATA_DIR = os.path.join(DATA_DIR, "shortcuts")
 SHORTCUTS_FILE = os.path.join(SHORTCUTS_DATA_DIR, "shortcuts.json")
 SHORTCUT_UPLOAD_DIR = os.path.join(SHORTCUTS_DATA_DIR, "images")
@@ -336,6 +338,8 @@ GLOBAL_DEFAULT_ZOOM_STYLE = """
 
 @app.after_request
 def apply_global_default_zoom(response):
+    if request.blueprint == "noel":
+        return response
     if request.endpoint in {"sessions_home", "personal_planner.index"}:
         return response
     if response.mimetype != "text/html" or response.direct_passthrough:
@@ -418,6 +422,9 @@ def logout():
 
 @app.before_request
 def protect_all_routes():
+    # The Christmas blueprint enforces its own scoped guest/owner authorization.
+    if request.blueprint == "noel":
+        return None
     path = request.path
 
     # Server-to-server room endpoints validate their own shared bearer token.

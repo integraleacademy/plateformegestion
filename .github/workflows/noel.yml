@@ -6,6 +6,8 @@ on:
       - 'services/noel_*'
       - 'templates/noel_2026.html'
       - 'tests/test_noel_wishlist.py'
+      - 'scripts/noel_download_photos.py'
+      - 'static/noel2026/**'
       - '.github/workflows/noel.yml'
   workflow_dispatch:
 permissions:
@@ -19,6 +21,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install Flask==3.0.3
+      - run: pip install Flask==3.0.3 Pillow
       - run: python -m py_compile app.py services/noel_wishlist.py
       - run: python -m unittest discover -s tests -p test_noel_wishlist.py -v
+
+      - name: Verify the 18 local photos
+        run: |
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import json
+          gifts = json.loads(Path("services/noel_catalogue.json").read_text())
+          assert len(gifts) == 18
+          for gift in gifts:
+              with Image.open(Path("static/noel2026") / (gift["id"] + ".jpg")) as photo:
+                  assert photo.width >= 100 and photo.height >= 100
+                  photo.verify()
+          print("18 local photos validated")
+          PY

@@ -81,7 +81,11 @@ export function publicationFacts(project,template){
  for(const field of FACT_FIELDS){
   // An explicit edit, including clearing a value, wins over an earlier slide.
   const edited=pages.find(p=>p._publicationFields?.includes(field));
-  facts[field]=edited?clean(edited[field]):pages.map(factualContent).find(p=>p[field])?.[field]||copy.defaults?.[field]||'';
+  const sessionYear = (facts.startDate || facts.date || '').match(/\b(20\d{2})\b/)?.[1];
+  const defaultValue = field === 'price' && sessionYear && Number(sessionYear) <= 2026
+    ? copy.defaults?.price2026 ?? copy.defaults?.price
+    : copy.defaults?.[field];
+  facts[field]=edited?clean(edited[field]):pages.map(factualContent).find(p=>p[field])?.[field]||defaultValue||'';
  }
  return facts;
 }

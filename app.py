@@ -627,11 +627,19 @@ PRICE_ADAPTATOR_FILE = os.path.join(DATA_DIR, "price_adaptator.json")
 
 PRICE_ADAPTATOR_DEFAULT_DISCOUNT = 30
 PRICE_ADAPTATOR_FOLLOWUP_DAYS = 21
-PRICE_ADAPTATOR_FORMATION_PRICES = {
-    "APS": 1650,
-    "A3P": 4200,
-    "Dirigeant": 4300,
+PRICE_ADAPTATOR_CAMPAIGN_YEAR = 2027
+PRICE_ADAPTATOR_FEES = {
+    2026: {"APS": 1650, "A3P": 4200, "Dirigeant": 4300},
+    2027: {"APS": 1700, "A3P": 4250, "Dirigeant": 4350},
 }
+
+
+def price_adaptator_base_price(formation, dates):
+    start = str(((dates or {}).get(formation) or {}).get("start") or "")
+    year = int(start[:4]) if start[:4].isdigit() else PRICE_ADAPTATOR_CAMPAIGN_YEAR
+    return PRICE_ADAPTATOR_FEES[min(PRICE_ADAPTATOR_CAMPAIGN_YEAR, max(2026, year))].get(formation)
+
+
 PRICE_ADAPTATOR_FORMATION_LABELS = {
     "APS": "Agent de prévention et de sécurité (APS)",
     "A3P": "Agent de protection physique des personnes (A3P)",
@@ -6142,7 +6150,7 @@ def format_price_adaptator_date_range(date_range):
 def build_price_adaptator_message(prospect, dates, price_override=None):
     formation = prospect.get("formation", "")
     formation_full = PRICE_ADAPTATOR_FORMATION_LABELS.get(formation, formation)
-    base_price = PRICE_ADAPTATOR_FORMATION_PRICES.get(formation, 0)
+    base_price = price_adaptator_base_price(formation, dates) or 0
     discount_value = normalize_price_adaptator_discount((dates or {}).get(formation, {}).get("discount"))
     discounted_price = round(base_price * (1 - discount_value / 100))
     price_value = price_override if price_override is not None else discounted_price
@@ -7292,7 +7300,7 @@ def general_tools():
 
 @app.route("/price-adaptator")
 def price_adaptator():
-    return render_template("price_adaptator.html", title="Price adaptator")
+    return render_template("price_adaptator.html", title="Price adaptator", fee_grids=PRICE_ADAPTATOR_FEES, campaign_year=PRICE_ADAPTATOR_CAMPAIGN_YEAR)
 
 
 @app.route("/price-adaptator/data")
@@ -7440,7 +7448,7 @@ def price_adaptator_import():
             except (TypeError, ValueError):
                 errors.append(f"Ligne {idx}: montant CPF invalide")
                 continue
-        formation_price = PRICE_ADAPTATOR_FORMATION_PRICES.get(formation)
+        formation_price = price_adaptator_base_price(formation, data.get("dates"))
         if formation_price is not None and cpf_value > formation_price:
             skipped += 1
             errors.append(

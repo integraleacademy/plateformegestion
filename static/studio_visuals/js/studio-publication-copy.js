@@ -9,7 +9,8 @@ export const PUBLICATION_COURSES = {
     "action": "Échangez avec notre équipe pour vérifier les prérequis et préparer votre dossier avant l’entrée en formation.",
     "defaults": {
       "duration": "175 heures",
-      "price": "1 650 €"
+      "price": "1 700 €",
+      "price2026": "1 650 €"
     },
     "hashtags": "#FormationAPS #AgentDeSecurite #Reconversion",
     "angles": [
@@ -27,7 +28,8 @@ export const PUBLICATION_COURSES = {
     "action": "Contactez notre équipe dès maintenant pour étudier votre projet et préparer votre dossier d’inscription.",
     "defaults": {
       "duration": "9 semaines, soit 328 heures hors examen",
-      "price": "4 200 €"
+      "price": "4 250 €",
+      "price2026": "4 200 €"
     },
     "hashtags": "#FormationA3P #ProtectionRapprochee #ProjetProfessionnel",
     "angles": [

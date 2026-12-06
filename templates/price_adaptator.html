@@ -639,11 +639,13 @@
     const SEND_ENDPOINT = "{{ url_for('price_adaptator_send') }}";
     const SAVE_PROPOSAL_ENDPOINT = "{{ url_for('price_adaptator_save_proposal', prospect_id='__id__') }}";
     const PREVIEW_ENDPOINT = "{{ url_for('price_adaptator_preview', prospect_id='__id__') }}";
-    const formationPrices = {
-      APS: 1650,
-      A3P: 4200,
-      Dirigeant: 4300,
-    };
+    const feeGrids = {{ fee_grids|tojson }};
+    const currentCampaign = {{ campaign_year|tojson }};
+    function formationPriceFor(formation) {
+      const start = formationDates[formation]?.start || "";
+      const year = /^\d{4}/.test(start) ? Math.min(currentCampaign, Math.max(2026, Number(start.slice(0, 4)))) : currentCampaign;
+      return feeGrids[year]?.[formation];
+    }
     const formationLabels = {
       APS: "Agent de prévention et de sécurité (APS)",
       A3P: "Agent de protection physique des personnes (A3P)",
@@ -762,7 +764,7 @@
     };
 
     const getDiscountedPrice = (formation, discountValue) => {
-      const basePrice = formationPrices[formation] || 0;
+      const basePrice = formationPriceFor(formation) || 0;
       return Math.round(basePrice * (1 - discountValue / 100));
     };
 
@@ -940,7 +942,7 @@
     };
 
     const buildProposal = (prospect) => {
-      const basePrice = formationPrices[prospect.formation] || 0;
+      const basePrice = formationPriceFor(prospect.formation) || 0;
       const discountValue = normalizeDiscount(formationDates[prospect.formation]?.discount);
       const discountedPrice = getDiscountedPrice(prospect.formation, discountValue);
       const rawProposedPrice = Number.isFinite(prospect.proposed_price) ? prospect.proposed_price : discountedPrice;
@@ -1258,7 +1260,7 @@
         return;
       }
       const selectedFormation = formData.get("formation");
-      const formationPrice = formationPrices?.[selectedFormation];
+      const formationPrice = formationPriceFor(selectedFormation);
       if (Number.isFinite(formationPrice) && cpfValue > formationPrice) {
         alert("Attention le montant du CPF est supérieur au montant de la formation");
       }

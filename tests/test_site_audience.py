@@ -58,3 +58,52 @@ class SiteAudienceTest(unittest.TestCase):
             headers = {"Authorization": "Bearer local-test-key"}
             self.assertEqual(client.post(path, json={**event, "page": "/bts?email=test"}, headers=headers).status_code, 400)
             self.assertEqual(client.post(path, json=event, headers=headers).status_code, 204)
+
+    def test_visitors_across_days_tabs_pages_and_legacy_events(self):
+        alice, bob = "a" * 32, "b" * 32
+        self.record(kind="view", source="direct", device="mobile")
+        today = self.at.date()
+        yesterday = today - timedelta(days=1)
+        with self.app.app_context(), closing(audience.connect()) as db:
+            def counts(start, end, page="", at=self.at):
+                result = audience.visitor_counts(db, start, end, page, at)
+                return result["active"], result["unique"]
+
+            self.assertEqual(counts(today, today), (None, None))
+            audience.record_presence("/", alice, self.at - timedelta(days=1))
+            audience.record_presence("/", alice, self.at - timedelta(minutes=3))
+            audience.record_presence("/bts/mos", alice, self.at)
+            audience.record_presence("/bts/mos", alice, self.at)
+            audience.record_presence("/", bob, self.at)
+            self.assertEqual(counts(yesterday, today), (2, 2))
+            self.assertEqual(counts(today, today), (2, 2))
+            self.assertEqual(counts(yesterday, yesterday), (2, 1))
+            self.assertEqual(counts(today, today, "/"), (1, 2))
+            self.assertEqual(counts(today, today, "/bts/mos"), (1, 1))
+            self.assertEqual(counts(today, today, "/aps"), (0, 0))
+            self.assertEqual(counts(yesterday-timedelta(days=1), yesterday-timedelta(days=1)), (2, None))
+            self.assertEqual(counts(today, today, at=self.at+timedelta(seconds=audience.LIVE_SECONDS)), (0, 2))
+            self.assertEqual(db.execute("SELECT SUM(n) FROM audience").fetchone()[0], 1)
+
+    def test_simultaneous_first_presence_is_counted_once(self):
+        def ping(_):
+            with self.app.app_context():
+                audience.record_presence("/", "c" * 32, self.at)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(ping, range(12)))
+        with self.app.app_context(), closing(audience.connect()) as db:
+            self.assertEqual(audience.visitor_counts(db, self.at.date(), self.at.date(), "", self.at)["unique"], 1)
+
+    def test_presence_receiver_and_refresh(self):
+        client = self.app.test_client()
+        path = "/api/integrations/audience-site"
+        event = {"page": "/", "kind": "presence", "visitor": "a" * 32}
+        with patch.dict("os.environ", SITE_AUDIENCE_INGEST_KEY="local-test-key"):
+            headers = {"Authorization": "Bearer local-test-key"}
+            self.assertEqual(client.post(path, json=event).status_code, 403)
+            self.assertEqual(client.post(path, json={**event, "visitor": "invalid"}, headers=headers).status_code, 400)
+            self.assertEqual(client.post(path, json=event, headers=headers).status_code, 204)
+        response = client.get("/statistiques-site?actualiser=visiteurs&periode=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.json["active"], response.json["unique"]), (1, 1))
+        self.assertIn("no-store", response.headers["Cache-Control"])

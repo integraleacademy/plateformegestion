@@ -4,6 +4,44 @@
   document.querySelector('#apply-page').hidden = true;
   pageSelect.addEventListener('change', () => pageSelect.form.requestSubmit());
 
+  const visitorPanel = document.querySelector('[data-visitor-url]');
+  if (visitorPanel) {
+    const activeCount = document.getElementById('live-count');
+    const uniqueCount = document.getElementById('unique-count');
+    const coverage = document.getElementById('visitor-coverage');
+    const status = document.getElementById('live-status');
+    const format = new Intl.NumberFormat('fr-FR');
+    let loading = false;
+    let lastUpdate = status.textContent.trim();
+    function showCount(element, value) {
+      const next = value === null ? '—' : format.format(value);
+      if (next !== element.textContent) element.textContent = next;
+    }
+    async function refreshVisitors() {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const response = await fetch(visitorPanel.dataset.visitorUrl, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (data.day !== visitorPanel.dataset.reportDay) { location.reload(); return; }
+        showCount(activeCount, data.active);
+        showCount(uniqueCount, data.unique);
+        coverage.textContent = data.coverage;
+        coverage.hidden = !data.coverage;
+        lastUpdate = 'Relevé à ' + data.updated;
+        status.textContent = lastUpdate;
+        status.classList.remove('stale');
+      } catch {
+        showCount(activeCount, null);
+        status.textContent = 'Direct indisponible · ' + lastUpdate;
+        status.classList.add('stale');
+      } finally { loading = false; }
+    }
+    window.setInterval(refreshVisitors, 15000);
+    document.addEventListener('visibilitychange', refreshVisitors);
+  }
+
   document.querySelectorAll('button[data-table]').forEach(button => {
     const table = document.getElementById(button.dataset.table);
     const original = button.textContent;

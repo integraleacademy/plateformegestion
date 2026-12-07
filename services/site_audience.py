@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, Response, abort, current_app, render_template, request, url_for
 
+from . import vtc_funnel
+
 PARIS = ZoneInfo("Europe/Paris")
 KEEP_DAYS = 395
 LIVE_SECONDS = 120
@@ -26,7 +28,7 @@ DEVICES = {"desktop": "Ordinateur", "mobile": "Mobile", "tablet": "Tablette"}
 ZONES = {"header": "En-tête", "menu": "Menu", "content": "Contenu", "footer": "Pied de page",
          "dialog": "Fenêtre", "floating": "Barre flottante", "form": "Formulaire"}
 ACTIONS = {
-    "navigation": "Lien vers une page", "information": "Demande d’informations", "phone": "Appeler",
+    "vtc_form": "Ouvrir le formulaire VTC", "navigation": "Lien vers une page", "information": "Demande d’informations", "phone": "Appeler",
     "email": "Envoyer un e-mail", "appointment": "Prendre un RDV", "application": "Candidater",
     "brochure": "Consulter ou demander une brochure", "session": "Choisir une session",
     "calendar": "Consulter le calendrier", "funding": "Consulter le financement", "download": "Télécharger un document",
@@ -35,7 +37,7 @@ ACTIONS = {
     "section": "Lien vers une rubrique", "menu": "Ouvrir ou fermer le menu", "filter": "Filtrer ou rechercher",
     "carousel": "Parcourir le carrousel", "submit": "Envoyer le formulaire", "button": "Autre bouton",
 }
-LEADS = {"bts_brochure": "Brochure BTS", "planning": "Demande pour une session", "visit": "Visite de l’école",
+LEADS = {"crm_vtc": "Formulaire VTC reçu par le CRM", "bts_brochure": "Brochure BTS", "planning": "Demande pour une session", "visit": "Visite de l’école",
          "partnership": "Adhésion au Club Partenaires", "chat": "Demande via le chat"}
 METRICS = {"views": "Pages vues", "entries": "Entrées sur le site", "clicks": "Clics", "leads": "Demandes confirmées"}
 MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
@@ -85,6 +87,7 @@ def initialize(path):
                 CREATE INDEX IF NOT EXISTS audience_returns_day ON audience_returns(day);
                 INSERT OR IGNORE INTO audience_meta VALUES('visitor_salt',hex(randomblob(32)));
             """)
+            db.executescript(vtc_funnel.SCHEMA)
 
 
 def connect():
@@ -104,8 +107,10 @@ def fields(event):
     action, target, dest, zone, device, source = (event.get(k, "") for k in ("action", "target", "targetLabel", "zone", "device", "source"))
     if kind == "view" and device in DEVICES and (source in SOURCES or source == "internal"):
         return kind, page, label, "", "", "", "", device, source
-    if kind == "lead" and action in LEADS:
+    if kind == "lead" and action in LEADS and action != "crm_vtc":
         return kind, page, label, action, "", "", "", "", ""
+    if action == "vtc_form" and page != "/vtc":
+        return None
     if kind == "click" and action in ACTIONS and zone in ZONES and (not target or PUBLIC_PATH.fullmatch(target)):
         return kind, page, label, action, target, dest if target else "", zone, "", ""
     return None
@@ -247,17 +252,17 @@ def read_report(db, start, end, page, now):
     retained = now.date() - timedelta(days=KEEP_DAYS - 1)
     # A previous period is comparable only when all its days were covered.
     baseline = bool(since and prev_start >= retained and prev_start > since.date())
-    page_options = dict(db.execute("""SELECT page, MAX(label) FROM audience WHERE day BETWEEN ? AND ?
+    page_options = dict(db.execute("""SELECT page, MAX(label) FROM audience_report WHERE day BETWEEN ? AND ?
                                       GROUP BY page ORDER BY MAX(label) COLLATE NOCASE""", (start.isoformat(), end.isoformat())))
     if page and page not in page_options:
-        page_label = db.execute("SELECT label FROM audience WHERE page=? ORDER BY day DESC LIMIT 1", (page,)).fetchone()
+        page_label = db.execute("SELECT label FROM audience_report WHERE page=? ORDER BY day DESC LIMIT 1", (page,)).fetchone()
         if page_label:
             page_options[page] = page_label[0]
     totals, previous = metrics(), metrics()
     pages, buckets = defaultdict(metrics), defaultdict(metrics)
     channels, devices, confirmed, buttons = Counter(), Counter(), Counter(), Counter()
     query = """SELECT day, {hour} AS h, kind, page, action, target, MAX(target_label) AS dest,
-                      zone, device, source, SUM(n) AS n FROM audience WHERE day BETWEEN ? AND ?"""
+                      zone, device, source, SUM(n) AS n FROM audience_report WHERE day BETWEEN ? AND ?"""
     params = [prev_start.isoformat(), end.isoformat()]
     if page:
         query += " AND page=?"
@@ -324,6 +329,9 @@ def dashboard():
     refresh_visitors = request.args.get("actualiser") == "visiteurs"
     try:
         with closing(connect()) as db:
+            show_vtc = page in ("", "/vtc") and not refresh_visitors
+            if show_vtc:
+                vtc_funnel.refresh(db)
             db.execute("BEGIN")
             visitors = visitor_counts(db, start, end, page, now)
             if refresh_visitors:
@@ -333,7 +341,11 @@ def dashboard():
                 }, 200, {"Cache-Control": "private, no-store"}
             report = read_report(db, start, end, page, now)
             unique = visitors["unique"]
-            by_page = period_visitors(db, start, end) if unique is not None and not page and report["pages"] else {}
+            by_page = period_visitors(db, start, end) if unique is not None and not page and (show_vtc or report["pages"]) else {}
+            funnel = None
+            if show_vtc:
+                vtc_unique = unique if page or unique is None else by_page.get("/vtc", 0)
+                funnel = vtc_funnel.report(db, start, end, vtc_unique, PARIS)
             for row in report["pages"]:
                 row["unique"] = unique if page or unique is None else by_page.get(row["path"], 0)
     except sqlite3.Error:
@@ -351,7 +363,7 @@ def dashboard():
         args.update(changes)
         return url_for(".dashboard", **{k: v for k, v in args.items() if v not in (None, "")})
     html = render_template("site_audience.html", **report, metrics=METRICS, num=number, fmt=datelabel,
-                           visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
+                           funnel=funnel, visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
                            start=start, end=end, preset=preset, warning=warning, page=page, now=now,
                            min_date=now.date()-timedelta(days=KEEP_DAYS-1), link=link, offline=False)
     return Response(html, headers={"Cache-Control": "private, no-store"})

@@ -76,7 +76,7 @@
     </article>
   </section>
   <section class="metrics" aria-label="Chiffres de la période">
-  {% set notes = {'views':'Chaque affichage de page', 'entries':'Arrivées depuis l’extérieur', 'clicks':'Liens et boutons activés', 'leads':'Envois confirmés sur le site'} %}
+  {% set notes = {'views':'Chaque affichage de page', 'entries':'Arrivées depuis l’extérieur', 'clicks':'Liens et boutons activés', 'leads':'Envois confirmés sur le site et parcours VTC du CRM'} %}
   {% for key,label in metrics.items() %}
     <article class="metric m-{{ key }}"><div class="metric-head"><span class="iconbox">{{ icon(key) }}</span><h2>{{ label }}</h2></div>
       <strong class="metric-n">{{ num(totals[key]) if since and end >= since.date() else '—' }}</strong>
@@ -84,6 +84,20 @@
     </article>
   {% endfor %}
   </section>
+  {% if funnel %}
+  <section class="panel list-panel vtc-funnel" id="parcours-vtc" aria-labelledby="vtc-title">
+    <div class="section-head"><div><h2 id="vtc-title">Parcours du formulaire Chauffeur VTC</h2><p>De la fiche formation à la demande d’informations reçue dans le CRM.</p></div></div>
+    <dl class="vtc-stages">
+      {% for label,value,detail in [('Visiteurs uniques',funnel.unique,'Navigateurs ayant consulté la fiche VTC.'),('Clics vers le formulaire',funnel.clicks,'Liens directs vers le formulaire VTC.'),('Formulaires commencés',funnel.started,'Première saisie de coordonnées.'),('Demandes reçues dans le CRM',funnel.received,'Envois VTC enregistrés par le CRM.')] %}
+      <div><dt>{{ label }}</dt><dd>{{ num(value) if value is not none else '—' }}</dd><dd>{{ detail }}</dd></div>
+      {% endfor %}
+    </dl>
+    <p class="panel-note">Chaque étape est comptée à la date où elle a lieu, en heure de Paris. Les visites et les clics peuvent être distincts des formulaires commencés ou reçus pendant la période.
+      {% if funnel.since %}Le suivi du formulaire a débuté le {{ fmt(funnel.since.date(), true) }}. Sa première journée est partielle.{% endif %}
+      {% if not funnel.updated %}Les compteurs du CRM sont en attente de synchronisation.{% elif funnel.stale %}CRM momentanément indisponible. Dernière synchronisation le {{ fmt(funnel.updated.date(), true) }} à {{ funnel.updated.strftime('%H h %M') }}.{% else %}CRM synchronisé le {{ fmt(funnel.updated.date()) }} à {{ funnel.updated.strftime('%H h %M') }}.{% endif %}
+    </p>
+  </section>
+  {% endif %}
   <div class="duo">
     <section class="panel trend"><div class="section-head"><div><h2>Évolution de l’activité</h2><p>{{ 'Par heure' if start==end else 'Par jour' }} · heure de Paris</p></div>
       <div class="chart-options" role="group" aria-label="Indicateur du graphique">
@@ -100,7 +114,7 @@
     <section class="panel outcomes"><div class="section-head"><div><h2>Demandes confirmées</h2><p>Formulaires acceptés après envoi</p></div><span class="side-icon">{{ icon('leads') }}</span></div>
       {% if leads %}<ul class="bars">{% for row in leads %}<li><div><span>{{ row.name }}</span><strong>{{ num(row.count) }}</strong></div><progress max="100" value="{{ row.percent }}">{{ row.percent }} %</progress></li>{% endfor %}</ul>
       {% else %}<p class="empty-inline">Aucune demande confirmée sur cette période.</p>{% endif %}
-      <p class="panel-note">Brochures BTS, demandes de session, visites de l’école, Club Partenaires et chat. Les accès au formulaire CRM, à Calendly ou aux candidatures externes figurent dans les clics.</p>
+      <p class="panel-note">Brochures BTS, demandes de session, visites de l’école, Club Partenaires et chat. Les demandes VTC reçues par le CRM depuis les liens directs de la fiche VTC sont incluses. Les accès à Calendly et aux autres formulaires externes figurent dans les clics.</p>
     </section>
   </div>
   <section class="panel list-panel" id="pages"><div class="section-head"><div><h2>Pages les plus consultées</h2><p>La dernière colonne rapporte les demandes confirmées à 100 vues de la même page.</p></div><a class="secondary" href="{{ link(export='pages') }}">{{ icon('download') }} Exporter les pages</a></div>
@@ -134,7 +148,7 @@
     <p>Les visiteurs en ligne sont les navigateurs ayant affiché une page au premier plan au cours des deux dernières minutes. Le compteur se met à jour toutes les 15 secondes. Le filtre de page s’applique aussi au direct.</p>
     <p>Un visiteur qui ouvre plusieurs onglets ou revient plusieurs jours compte une seule fois sur la période choisie. Changer d’appareil ou de navigateur, ou effacer le cookie de mesure, peut le faire compter de nouveau.</p>
     <p>Une entrée correspond à une arrivée sur le site. Une personne peut revenir plusieurs fois. Une page consultée à nouveau compte pour une nouvelle vue. Les clics répétés comptent séparément.</p>
-    <p>Seules les interactions mesurées sur le domaine officiel figurent ici. Les visites exclues par le navigateur, les pages d’administration et le site de test sont écartés. Google regroupe les arrivées dont le référent est Google, indépendamment du caractère publicitaire du lien.</p>
+    <p>Les interactions sur le domaine officiel et les étapes du formulaire CRM issu de la fiche VTC figurent ici. Les visites exclues par le navigateur, les pages d’administration et le site de test sont écartés. Google regroupe les arrivées dont le référent est Google, indépendamment du caractère publicitaire du lien.</p>
     <p>Les variations comparent deux périodes de même durée lorsque la période précédente est intégralement couverte et que sa valeur est supérieure à zéro. La journée en cours est partielle.</p>
   </details><p>Actualisé à {{ now.strftime('%H h %M') }} · Paris</p></footer>
   <script id="audience-series" type="application/json">{{ series|tojson }}</script>

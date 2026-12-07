@@ -43,6 +43,7 @@ from yousign_service import YousignClient, YousignError, detect_yousign_environm
 
 from prospecting import prospecting_bp
 from services.noel_wishlist import install_noel
+from services.site_audience import install_site_audience
 from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
@@ -113,6 +114,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", "/mnt/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 install_noel(app, DATA_DIR, lambda: is_admin_session_valid())
+install_site_audience(app, DATA_DIR)
 SHORTCUTS_DATA_DIR = os.path.join(DATA_DIR, "shortcuts")
 SHORTCUTS_FILE = os.path.join(SHORTCUTS_DATA_DIR, "shortcuts.json")
 SHORTCUT_UPLOAD_DIR = os.path.join(SHORTCUTS_DATA_DIR, "images")
@@ -340,7 +342,7 @@ GLOBAL_DEFAULT_ZOOM_STYLE = """
 def apply_global_default_zoom(response):
     if request.blueprint == "noel":
         return response
-    if request.endpoint in {"sessions_home", "personal_planner.index"}:
+    if request.endpoint in {"sessions_home", "personal_planner.index", "site_audience.dashboard"}:
         return response
     if response.mimetype != "text/html" or response.direct_passthrough:
         return response
@@ -425,6 +427,8 @@ def protect_all_routes():
     # The Christmas blueprint enforces its own scoped guest/owner authorization.
     if request.blueprint == "noel":
         return None
+    if request.endpoint == "site_audience.ingest":
+        return None  # The website authenticates writes with its dedicated service key.
     path = request.path
 
     # Server-to-server room endpoints validate their own shared bearer token.

@@ -14,6 +14,8 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
   <symbol id="i-views" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-14-2.5h.1m3 0h.1"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v2"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M2 12h5l3-7 4 14 3-7h5"/></symbol>
   <symbol id="i-entries" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5"/></symbol>
   <symbol id="i-clicks" viewBox="0 0 24 24"><path d="m5 3 15 9-7 1-3 7-5-17Zm8 11 5 6"/></symbol>
   <symbol id="i-leads" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></symbol>
@@ -59,6 +61,20 @@
   {% if page %}<p class="scope">Page sélectionnée <strong>{{ page_options.get(page, page) }}</strong><a href="{{ link(page=None) }}">Retirer le filtre ×</a></p>{% endif %}
   {% if not since %}<div class="notice"><strong>En attente des premières données.</strong> Les compteurs se rempliront à mesure que le site officiel sera consulté.</div>
   {% elif start < since.date() %}<div class="notice">Les premières mesures datent du <strong>{{ fmt(since.date(), true) }} à {{ since.strftime('%H h %M') }}</strong>. Les jours antérieurs sont hors mesure.</div>{% endif %}
+  <section class="visitor-metrics" aria-label="Visiteurs du site" data-visitor-url="{{ link(actualiser='visiteurs') }}" data-report-day="{{ now.date() }}">
+    <article class="metric m-live">
+      <div class="metric-head"><span class="iconbox">{{ icon('live') }}</span><h2>Visiteurs en ligne</h2></div>
+      <strong class="metric-n" id="live-count" aria-live="polite">{{ num(visitors.active) if visitors.active is not none else '—' }}</strong>
+      <p class="visitor-detail">{{ 'Cette page' if page else 'Une page du site' }} visible au cours des 2 dernières minutes.</p>
+      <p class="visitor-status" id="live-status"><span>Relevé à {{ visitors.updated }}</span></p>
+    </article>
+    <article class="metric m-unique">
+      <div class="metric-head"><span class="iconbox">{{ icon('people') }}</span><h2>Visiteurs uniques</h2></div>
+      <strong class="metric-n" id="unique-count" aria-live="polite">{{ num(visitors.unique) if visitors.unique is not none else '—' }}</strong>
+      <p class="visitor-detail">Chaque navigateur compte une fois sur la période sélectionnée{% if page %} pour cette page{% endif %}.</p>
+      <p class="visitor-coverage" id="visitor-coverage"{% if not coverage %} hidden{% endif %}>{{ coverage }}</p>
+    </article>
+  </section>
   <section class="metrics" aria-label="Chiffres de la période">
   {% set notes = {'views':'Chaque affichage de page', 'entries':'Arrivées depuis l’extérieur', 'clicks':'Liens et boutons activés', 'leads':'Envois confirmés sur le site'} %}
   {% for key,label in metrics.items() %}
@@ -90,10 +106,10 @@
   <section class="panel list-panel" id="pages"><div class="section-head"><div><h2>Pages les plus consultées</h2><p>La dernière colonne rapporte les demandes confirmées à 100 vues de la même page.</p></div><a class="secondary" href="{{ link(export='pages') }}">{{ icon('download') }} Exporter les pages</a></div>
     {% if pages %}
     <div class="table-scroll"><table class="ranking" id="page-table"><thead><tr><th scope="col">Page</th>
-    {% for k,label in [('views','Vues'),('clicks','Clics'),('leads','Demandes'),('rate','Pour 100 vues')] %}<th scope="col"{% if loop.first %} aria-sort="descending"{% endif %}><button type="button" data-sort="{{ k }}">{{ label }} <span aria-hidden="true">↕</span></button></th>{% endfor %}
+    {% for k,label in [('views','Vues'),('unique','Visiteurs uniques'),('clicks','Clics'),('leads','Demandes'),('rate','Pour 100 vues')] %}<th scope="col"{% if loop.first %} aria-sort="descending"{% endif %}><button type="button" data-sort="{{ k }}">{{ label }} <span aria-hidden="true">↕</span></button></th>{% endfor %}
     </tr></thead><tbody>
-    {% for row in pages %}<tr data-views="{{ row.views }}" data-clicks="{{ row.clicks }}" data-leads="{{ row.leads }}" data-rate="{{ row.rate if row.rate is not none else '' }}">
-      <th scope="row"><a href="{{ link(page=row.path) }}">{{ row.name }}</a><small>{{ row.path }}</small></th><td><strong>{{ num(row.views) }}</strong></td><td>{{ num(row.clicks) }}</td><td>{{ num(row.leads) }}</td><td>{{ (row.rate|string|replace('.', ',')) if row.rate is not none else '—' }}</td>
+    {% for row in pages %}<tr data-views="{{ row.views }}" data-unique="{{ row.unique if row.unique is not none else '' }}" data-clicks="{{ row.clicks }}" data-leads="{{ row.leads }}" data-rate="{{ row.rate if row.rate is not none else '' }}">
+      <th scope="row"><a href="{{ link(page=row.path) }}">{{ row.name }}</a><small>{{ row.path }}</small></th><td><strong>{{ num(row.views) }}</strong></td><td>{{ num(row.unique) if row.unique is not none else '—' }}</td><td>{{ num(row.clicks) }}</td><td>{{ num(row.leads) }}</td><td>{{ (row.rate|string|replace('.', ',')) if row.rate is not none else '—' }}</td>
     </tr>{% endfor %}
     </tbody></table></div>
     {% if pages|length>8 %}<button class="more" type="button" data-table="page-table" hidden>Voir toutes les pages ({{ pages|length }})</button>{% endif %}
@@ -115,6 +131,8 @@
     {% endfor %}
   </div>
   <footer class="method"><details><summary>Comment lire ces chiffres ?</summary>
+    <p>Les visiteurs en ligne sont les navigateurs ayant affiché une page au premier plan au cours des deux dernières minutes. Le compteur se met à jour toutes les 15 secondes. Le filtre de page s’applique aussi au direct.</p>
+    <p>Un visiteur qui ouvre plusieurs onglets ou revient plusieurs jours compte une seule fois sur la période choisie. Changer d’appareil ou de navigateur, ou effacer le cookie de mesure, peut le faire compter de nouveau.</p>
     <p>Une entrée correspond à une arrivée sur le site. Une personne peut revenir plusieurs fois. Une page consultée à nouveau compte pour une nouvelle vue. Les clics répétés comptent séparément.</p>
     <p>Seules les interactions mesurées sur le domaine officiel figurent ici. Les visites exclues par le navigateur, les pages d’administration et le site de test sont écartés. Google regroupe les arrivées dont le référent est Google, indépendamment du caractère publicitaire du lien.</p>
     <p>Les variations comparent deux périodes de même durée lorsque la période précédente est intégralement couverte et que sa valeur est supérieure à zéro. La journée en cours est partielle.</p>

@@ -16,6 +16,8 @@ from flask import Blueprint, Response, abort, current_app, render_template, requ
 
 PARIS = ZoneInfo("Europe/Paris")
 KEEP_DAYS = 395
+LIVE_SECONDS = 120
+VISITOR_TOKEN = re.compile(r"[0-9a-f]{32}")
 SOURCES = {
     "direct": "Direct ou origine inconnue", "google": "Google", "search": "Autres moteurs de recherche",
     "social": "Réseaux sociaux", "partner": "Partenaires et services de formation", "other": "Autres sites",
@@ -71,6 +73,17 @@ def initialize(path):
                     PRIMARY KEY(day,hour,kind,page,action,target,zone,device,source)
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS audience_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS audience_seen (
+                    scope TEXT NOT NULL, browser BLOB NOT NULL, last_seen INTEGER NOT NULL,
+                    PRIMARY KEY(scope,browser)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS audience_seen_recent ON audience_seen(scope,last_seen);
+                CREATE TABLE IF NOT EXISTS audience_returns (
+                    scope TEXT NOT NULL, day TEXT NOT NULL, prior_day TEXT NOT NULL, n INTEGER NOT NULL,
+                    PRIMARY KEY(scope,day,prior_day)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS audience_returns_day ON audience_returns(day);
+                INSERT OR IGNORE INTO audience_meta VALUES('visitor_salt',hex(randomblob(32)));
             """)
 
 
@@ -98,6 +111,18 @@ def fields(event):
     return None
 
 
+def prune(db, now):
+    today = now.date().isoformat()
+    last = db.execute("SELECT value FROM audience_meta WHERE key='pruned'").fetchone()
+    if last and last[0] == today:
+        return
+    cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=KEEP_DAYS - 1)
+    for sql in ("DELETE FROM audience WHERE day < ?", "DELETE FROM audience_returns WHERE day < ?"):
+        db.execute(sql, (cutoff.date().isoformat(),))
+    db.execute("DELETE FROM audience_seen WHERE last_seen < ?", (int(cutoff.timestamp()),))
+    db.execute("INSERT OR REPLACE INTO audience_meta VALUES('pruned',?)", (today,))
+
+
 def increment(values, now):
     today = now.date().isoformat()
     with closing(connect()) as db, db:
@@ -106,11 +131,56 @@ def increment(values, now):
                       DO UPDATE SET n=n+1, label=excluded.label,target_label=excluded.target_label""",
                    (today, now.hour, *values))
         db.execute("INSERT OR IGNORE INTO audience_meta VALUES('first',?)", (now.isoformat(timespec="minutes"),))
-        last = db.execute("SELECT value FROM audience_meta WHERE key='pruned'").fetchone()
-        if not last or last[0] != today:
-            cutoff = (now.date() - timedelta(days=KEEP_DAYS - 1)).isoformat()
-            db.execute("DELETE FROM audience WHERE day < ?", (cutoff,))
-            db.execute("INSERT OR REPLACE INTO audience_meta VALUES('pruned',?)", (today,))
+        prune(db, now)
+
+
+def record_presence(page, visitor, now=None):
+    with closing(connect()) as db, db:
+        # Serialize first visits across workers and tabs before reading the previous visit.
+        db.execute("BEGIN IMMEDIATE")
+        now = now or datetime.now(PARIS)
+        stamp = int(now.timestamp())
+        day = now.date().isoformat()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        salt = bytes.fromhex(db.execute("SELECT value FROM audience_meta WHERE key='visitor_salt'").fetchone()[0])
+        for scope in ("", page):
+            # Separate keys for the whole site and each page keep browsing paths unlinked.
+            browser = hmac.digest(salt, (scope + "\0" + visitor).encode(), "sha256")[:16]
+            row = db.execute("SELECT last_seen FROM audience_seen WHERE scope=? AND browser=?", (scope, browser)).fetchone()
+            if row and row[0] >= stamp:
+                continue
+            if not row or row[0] < midnight:
+                previous = datetime.fromtimestamp(row[0], PARIS).date().isoformat() if row else ""
+                db.execute("""INSERT INTO audience_returns VALUES(?,?,?,1)
+                              ON CONFLICT(scope,day,prior_day) DO UPDATE SET n=n+1""", (scope, day, previous))
+            db.execute("""INSERT INTO audience_seen VALUES(?,?,?)
+                          ON CONFLICT(scope,browser) DO UPDATE SET last_seen=excluded.last_seen""", (scope, browser, stamp))
+        db.execute("INSERT OR IGNORE INTO audience_meta VALUES('visitors_since',?)", (now.isoformat(timespec="seconds"),))
+        prune(db, now)
+
+
+def visitor_counts(db, start, end, page, now):
+    first = db.execute("SELECT value FROM audience_meta WHERE key='visitors_since'").fetchone()
+    since = datetime.fromisoformat(first[0]) if first else None
+    active = unique = None
+    if since:
+        active = db.execute("SELECT COUNT(*) FROM audience_seen WHERE scope=? AND last_seen>?",
+                            (page, int(now.timestamp()) - LIVE_SECONDS)).fetchone()[0]
+        if end >= since.date():
+            unique = period_visitors(db, start, end, page).get(page, 0)
+    return dict(active=active, unique=unique, since=since, updated=now.strftime("%H h %M min %S s"))
+
+
+def period_visitors(db, start, end, scope=None):
+    # Only the first appearance within the range has a previous visit before its start.
+    sql = """SELECT scope, SUM(n) FROM audience_returns WHERE day BETWEEN ? AND ? AND prior_day < ?"""
+    params = [start.isoformat(), end.isoformat(), start.isoformat()]
+    if scope is None:
+        sql += " AND scope != ''"
+    else:
+        sql += " AND scope=?"
+        params.append(scope)
+    return dict(db.execute(sql + " GROUP BY scope", params))
 
 
 @bp.post("/api/integrations/audience-site")
@@ -121,7 +191,16 @@ def ingest():
         abort(403)
     if request.content_length is None or request.content_length > 2400:
         abort(413)
-    values = fields(request.get_json(silent=True))
+    event = request.get_json(silent=True)
+    if isinstance(event, dict) and event.get("kind") == "presence":
+        page, visitor = event.get("page"), event.get("visitor")
+        if not isinstance(page, str) or len(page) > 180 or not PUBLIC_PATH.fullmatch(page):
+            abort(400)
+        if not isinstance(visitor, str) or not VISITOR_TOKEN.fullmatch(visitor):
+            abort(400)
+        record_presence(page, visitor)
+        return "", 204
+    values = fields(event)
     if values is None:
         abort(400)
     increment(values, datetime.now(PARIS))
@@ -228,10 +307,10 @@ def read_report(db, start, end, page, now):
 def csv_pages(rows):
     buf = io.StringIO(newline="")
     writer = csv.writer(buf, delimiter=";")
-    writer.writerow(["Page", "Chemin", "Pages vues", "Entrées sur le site", "Clics", "Demandes confirmées", "Demandes pour 100 vues"])
+    writer.writerow(["Page", "Chemin", "Pages vues", "Entrées sur le site", "Clics", "Demandes confirmées", "Demandes pour 100 vues", "Visiteurs uniques"])
     for row in rows:
         writer.writerow([row[k] for k in ("name", "path", "views", "entries", "clicks", "leads")]
-                        + [str(row["rate"]).replace(".", ",") if row["rate"] is not None else ""])
+                        + [str(row["rate"]).replace(".", ",") if row["rate"] is not None else "", row["unique"]])
     return "\ufeff" + buf.getvalue()
 
 
@@ -242,12 +321,25 @@ def dashboard():
     page = request.args.get("page", "")
     if len(page) > 180 or (page and not PUBLIC_PATH.fullmatch(page)):
         abort(400)
+    refresh_visitors = request.args.get("actualiser") == "visiteurs"
     try:
         with closing(connect()) as db:
             db.execute("BEGIN")
+            visitors = visitor_counts(db, start, end, page, now)
+            if refresh_visitors:
+                return {
+                    "active": visitors["active"], "unique": visitors["unique"], "updated": visitors["updated"],
+                    "coverage": visitor_coverage(visitors["since"], start, end), "day": now.date().isoformat(),
+                }, 200, {"Cache-Control": "private, no-store"}
             report = read_report(db, start, end, page, now)
+            unique = visitors["unique"]
+            by_page = period_visitors(db, start, end) if unique is not None and not page and report["pages"] else {}
+            for row in report["pages"]:
+                row["unique"] = unique if page or unique is None else by_page.get(row["path"], 0)
     except sqlite3.Error:
         current_app.logger.exception("Compteurs du site indisponibles")
+        if refresh_visitors:
+            return {"error": "indisponible"}, 503, {"Cache-Control": "private, no-store", "Retry-After": "15"}
         html = render_template("site_audience.html", offline=True)
         return Response(html, status=503, headers={"Cache-Control": "private, no-store", "Retry-After": "30"})
     if request.args.get("export") == "pages":
@@ -259,6 +351,18 @@ def dashboard():
         args.update(changes)
         return url_for(".dashboard", **{k: v for k, v in args.items() if v not in (None, "")})
     html = render_template("site_audience.html", **report, metrics=METRICS, num=number, fmt=datelabel,
+                           visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
                            start=start, end=end, preset=preset, warning=warning, page=page, now=now,
                            min_date=now.date()-timedelta(days=KEEP_DAYS-1), link=link, offline=False)
     return Response(html, headers={"Cache-Control": "private, no-store"})
+
+
+def visitor_coverage(since, start, end):
+    if not since:
+        return "En attente de la première visite mesurée."
+    if start <= since.date():
+        beginning = f"{datelabel(since.date(), True)} à {since.strftime('%H h %M')}"
+        if end < since.date():
+            return f"Période antérieure au début de la mesure, le {beginning}."
+        return f"Mesure depuis le {beginning}."
+    return ""

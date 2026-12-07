@@ -32,8 +32,11 @@
       table.querySelectorAll('[aria-sort]').forEach(th => th.removeAttribute('aria-sort'));
       header.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
       const body = table.tBodies[0];
-      const rows = Array.from(body.rows).sort((a, b) => direction * (Number(a.dataset[key]) - Number(b.dataset[key]))
-        || a.cells[0].textContent.localeCompare(b.cells[0].textContent, 'fr'));
+      const rows = Array.from(body.rows).sort((a, b) => {
+        if (a.dataset[key] === '' || b.dataset[key] === '') return Number(a.dataset[key] === '') - Number(b.dataset[key] === '');
+        return direction * (Number(a.dataset[key]) - Number(b.dataset[key]))
+          || a.cells[0].textContent.localeCompare(b.cells[0].textContent, 'fr');
+      });
       body.append(...rows);
       table.dispatchEvent(new Event('audience-sorted'));
     });

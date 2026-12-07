@@ -1,9 +1,6 @@
-@font-face { font-family: Studio; src: url(../fonts/studio-sans-regular.woff2) format("woff2"); font-weight:400; font-display:swap }
-@font-face { font-family: Studio; src: url(../fonts/studio-sans-medium.woff2) format("woff2"); font-weight:500 600; font-display:swap }
-@font-face { font-family: Studio; src: url(../fonts/studio-sans-bold.woff2) format("woff2"); font-weight:700 900; font-display:swap }
 :root { color-scheme:light; --ink:#192537; --muted:#586777; --line:#dce3e7; --teal:#086c67; --paper:#f5f7f8; --navy:#13232f; --gold:#f2c56b; --shadow:0 3px 14px #18354808 }
 * { box-sizing:border-box }
-body { margin:0; color:var(--ink); background:var(--paper); font:400 15px/1.48 Studio,Inter,system-ui,sans-serif; -webkit-font-smoothing:antialiased }
+body { margin:0; color:var(--ink); background:var(--paper); font:400 15px/1.48 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; -webkit-font-smoothing:antialiased }
 button,input,select { color:inherit; font:inherit }
 button,summary,select { cursor:pointer }
 button,a,summary,input,select { -webkit-tap-highlight-color:transparent }
@@ -165,5 +162,5 @@ table small { display:block; margin-top:1px; color:var(--muted); font:400 11px/1
   h1 { font-size:32px }
   .refresh { margin-top:22px; font-size:0; padding:6px }
   .metric-foot { font-size:11px }
-  #page-table { min-width:297px }
+  #page-table { min-width:375px }
 }

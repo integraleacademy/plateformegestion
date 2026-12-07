@@ -210,6 +210,8 @@ def read_report(db, start, end, page, now):
                        (day != now.date() or i <= now.hour) and (day != since.date() or i >= since.hour)))
         series.append({"label": f"{i:02} h" if days == 1 else datelabel(day), "covered": covered, **buckets[key]})
     ranked = [{"path": path, "name": page_options.get(path, path), **counts} for path, counts in pages.items()]
+    for row in ranked:
+        row["rate"] = round(100 * row["leads"] / row["views"], 1) if row["views"] else None
     ranked.sort(key=lambda row: (-row["views"], -row["leads"], row["name"]))
     click_rows = [{"name": title, "path": path, "page": page_options.get(path, path), "zone": ZONES[zone], "count": n}
                   for (title, path, zone), n in buttons.most_common()]
@@ -226,9 +228,10 @@ def read_report(db, start, end, page, now):
 def csv_pages(rows):
     buf = io.StringIO(newline="")
     writer = csv.writer(buf, delimiter=";")
-    writer.writerow(["Page", "Chemin", "Pages vues", "Entrées sur le site", "Clics", "Demandes confirmées"])
+    writer.writerow(["Page", "Chemin", "Pages vues", "Entrées sur le site", "Clics", "Demandes confirmées", "Demandes pour 100 vues"])
     for row in rows:
-        writer.writerow([row[k] for k in ("name", "path", "views", "entries", "clicks", "leads")])
+        writer.writerow([row[k] for k in ("name", "path", "views", "entries", "clicks", "leads")]
+                        + [str(row["rate"]).replace(".", ",") if row["rate"] is not None else ""])
     return "\ufeff" + buf.getvalue()
 
 

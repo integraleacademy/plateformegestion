@@ -87,13 +87,13 @@
       <p class="panel-note">Brochures BTS, demandes de session, visites de l’école, Club Partenaires et chat. Les accès au formulaire CRM, à Calendly ou aux candidatures externes figurent dans les clics.</p>
     </section>
   </div>
-  <section class="panel list-panel" id="pages"><div class="section-head"><div><h2>Pages les plus consultées</h2><p>Comparez les consultations et les démarches pour chaque page.</p></div><a class="secondary" href="{{ link(export='pages') }}">{{ icon('download') }} Exporter les pages</a></div>
+  <section class="panel list-panel" id="pages"><div class="section-head"><div><h2>Pages les plus consultées</h2><p>La dernière colonne rapporte les demandes confirmées à 100 vues de la même page.</p></div><a class="secondary" href="{{ link(export='pages') }}">{{ icon('download') }} Exporter les pages</a></div>
     {% if pages %}
     <div class="table-scroll"><table class="ranking" id="page-table"><thead><tr><th scope="col">Page</th>
-    {% for k,label in [('views','Vues'),('clicks','Clics'),('leads','Demandes')] %}<th scope="col"{% if loop.first %} aria-sort="descending"{% endif %}><button type="button" data-sort="{{ k }}">{{ label }} <span aria-hidden="true">↕</span></button></th>{% endfor %}
+    {% for k,label in [('views','Vues'),('clicks','Clics'),('leads','Demandes'),('rate','Pour 100 vues')] %}<th scope="col"{% if loop.first %} aria-sort="descending"{% endif %}><button type="button" data-sort="{{ k }}">{{ label }} <span aria-hidden="true">↕</span></button></th>{% endfor %}
     </tr></thead><tbody>
-    {% for row in pages %}<tr data-views="{{ row.views }}" data-clicks="{{ row.clicks }}" data-leads="{{ row.leads }}">
-      <th scope="row"><a href="{{ link(page=row.path) }}">{{ row.name }}</a><small>{{ row.path }}</small></th><td><strong>{{ num(row.views) }}</strong></td><td>{{ num(row.clicks) }}</td><td>{{ num(row.leads) }}</td>
+    {% for row in pages %}<tr data-views="{{ row.views }}" data-clicks="{{ row.clicks }}" data-leads="{{ row.leads }}" data-rate="{{ row.rate if row.rate is not none else '' }}">
+      <th scope="row"><a href="{{ link(page=row.path) }}">{{ row.name }}</a><small>{{ row.path }}</small></th><td><strong>{{ num(row.views) }}</strong></td><td>{{ num(row.clicks) }}</td><td>{{ num(row.leads) }}</td><td>{{ (row.rate|string|replace('.', ',')) if row.rate is not none else '—' }}</td>
     </tr>{% endfor %}
     </tbody></table></div>
     {% if pages|length>8 %}<button class="more" type="button" data-table="page-table" hidden>Voir toutes les pages ({{ pages|length }})</button>{% endif %}

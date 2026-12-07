@@ -33,6 +33,7 @@ class SiteAudienceTest(unittest.TestCase):
             report = audience.read_report(db, self.at.date()-timedelta(days=6), self.at.date(), "/bts/mos", self.at)
         self.assertEqual(report["totals"], dict(views=2, entries=1, clicks=1, leads=1))
         self.assertEqual(report["channels"][0]["name"], "Google")
+        self.assertEqual(report["pages"][0]["rate"], 50.0)
         self.assertEqual(report["clicks"][0]["zone"], "Pied de page")
         self.assertFalse(report["series"][0]["covered"])
         self.assertFalse(report["baseline"])

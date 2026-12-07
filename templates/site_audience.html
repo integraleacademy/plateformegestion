@@ -1,0 +1,125 @@
+{% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"></use></svg>{% endmacro %}
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Statistiques du site · Intégrale Academy</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/faviconpg.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/site-audience.css') }}">
+  <script defer src="{{ url_for('static', filename='js/site-audience.js') }}"></script>
+</head>
+<body>
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+  <symbol id="i-views" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-14-2.5h.1m3 0h.1"/></symbol>
+  <symbol id="i-entries" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="i-clicks" viewBox="0 0 24 24"><path d="m5 3 15 9-7 1-3 7-5-17Zm8 11 5 6"/></symbol>
+  <symbol id="i-leads" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M5.5 8A7.5 7.5 0 0 1 18 6l2 4M4 14l2 4a7.5 7.5 0 0 0 12.5-2"/></symbol>
+</svg>
+<header class="top"><div class="wrap top-inner">
+  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='img/logo-integrale.png') }}" width="36" height="36" alt=""><span>Intégrale <b>Academy</b></span></a>
+  <a class="back" href="{{ url_for('index') }}">{{ icon('back') }} Plateforme de gestion</a>
+</div></header>
+<main class="wrap">
+  <div class="mast"><div><a class="domain" href="https://integraleacademy.com/" target="_blank" rel="noopener">integraleacademy.com {{ icon('arrow') }}</a>
+  <h1>Statistiques du site<span>.</span></h1></div>
+  {% if not offline %}<a class="refresh" href="{{ link() }}">{{ icon('refresh') }} Actualiser</a>{% endif %}</div>
+{% if offline %}
+  <section class="panel offline"><h2>Les statistiques sont momentanément indisponibles</h2><p>Les compteurs n’ont pas pu être lus. Vous pouvez réessayer dans un instant.</p><a class="secondary" href="{{ url_for('site_audience.dashboard') }}">Réessayer</a></section>
+{% else %}
+  <div class="filters">
+    <nav class="ranges" aria-label="Période">
+      {% for val,label in [('1',"Aujourd’hui"),('7','7 jours'),('30','30 jours'),('90','90 jours')] %}
+        <a href="{{ link(periode=val, du=None, au=None) }}" {% if preset==val %}aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <details class="dates"><summary>{{ icon('date') }} <span>{{ fmt(start) }}{% if start != end %} – {{ fmt(end, true) }}{% else %} {{ end.year }}{% endif %}</span>{{ icon('down') }}</summary>
+      <form method="get" class="date-pop">
+        {% if page %}<input type="hidden" name="page" value="{{ page }}">{% endif %}
+        <label>Du<input type="date" name="du" min="{{ min_date }}" max="{{ now.date() }}" value="{{ start }}" required></label>
+        <label>Au<input type="date" name="au" min="{{ min_date }}" max="{{ now.date() }}" value="{{ end }}" required></label>
+        <button class="primary">Appliquer les dates</button>
+      </form>
+    </details>
+    <form method="get" class="page-filter">
+      {% if preset=='custom' %}<input type="hidden" name="du" value="{{ start }}"><input type="hidden" name="au" value="{{ end }}">
+      {% else %}<input type="hidden" name="periode" value="{{ preset }}">{% endif %}
+      <label class="sr" for="scope-page">Filtrer par page</label>
+      <select id="scope-page" name="page"><option value="">Toutes les pages</option>{% for path,name in page_options.items() %}<option value="{{ path }}"{% if page==path %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      <button class="secondary" id="apply-page">Filtrer</button>
+    </form>
+  </div>
+  {% if warning %}<p role="alert" class="notice">{{ warning }}</p>{% endif %}
+  {% if page %}<p class="scope">Page sélectionnée <strong>{{ page_options.get(page, page) }}</strong><a href="{{ link(page=None) }}">Retirer le filtre ×</a></p>{% endif %}
+  {% if not since %}<div class="notice"><strong>En attente des premières données.</strong> Les compteurs se rempliront à mesure que le site officiel sera consulté.</div>
+  {% elif start < since.date() %}<div class="notice">Les premières mesures datent du <strong>{{ fmt(since.date(), true) }} à {{ since.strftime('%H h %M') }}</strong>. Les jours antérieurs sont hors mesure.</div>{% endif %}
+  <section class="metrics" aria-label="Chiffres de la période">
+  {% set notes = {'views':'Chaque affichage de page', 'entries':'Arrivées depuis l’extérieur', 'clicks':'Liens et boutons activés', 'leads':'Envois confirmés sur le site'} %}
+  {% for key,label in metrics.items() %}
+    <article class="metric m-{{ key }}"><div class="metric-head"><span class="iconbox">{{ icon(key) }}</span><h2>{{ label }}</h2></div>
+      <strong class="metric-n">{{ num(totals[key]) if since and end >= since.date() else '—' }}</strong>
+      <div class="metric-foot">{% if comparisons[key] is not none %}<span class="delta{{ ' positive' if comparisons[key]>0 else '' }}">{{ '+' if comparisons[key]>0 }}{{ comparisons[key] }} %</span><span>sur la période précédente</span>{% else %}{{ notes[key] }}{% endif %}</div>
+    </article>
+  {% endfor %}
+  </section>
+  <div class="duo">
+    <section class="panel trend"><div class="section-head"><div><h2>Évolution de l’activité</h2><p>{{ 'Par heure' if start==end else 'Par jour' }} · heure de Paris</p></div>
+      <div class="chart-options" role="group" aria-label="Indicateur du graphique">
+      {% for k,l in [('views','Vues'),('clicks','Clics'),('leads','Demandes')] %}<button type="button" class="chart-tab" data-metric="{{ k }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ l }}</button>{% endfor %}
+      </div></div>
+      {% if totals.views or totals.clicks or totals.leads %}
+      <div class="plot" id="audience-plot" role="img" aria-label="Évolution des pages vues sur la période"></div>
+      <p class="plot-readout" id="plot-readout" aria-live="polite"></p>
+      {% else %}<div class="empty-chart"><span class="empty-icon">{{ icon('views') }}</span><b>Aucune activité mesurée sur cette période</b><span>Choisissez une autre période pour consulter les données disponibles.</span></div>{% endif %}
+      <details class="data-details"><summary>Consulter les chiffres {{ 'heure par heure' if start==end else 'jour par jour' }}</summary><div class="table-scroll"><table><thead><tr><th>{{ 'Heure' if start==end else 'Jour' }}</th><th>Vues</th><th>Clics</th><th>Demandes</th></tr></thead><tbody>
+      {% for row in series %}<tr><th scope="row">{{ row.label }}</th>{% for k in ['views','clicks','leads'] %}<td>{{ num(row[k]) if row.covered else '—' }}</td>{% endfor %}</tr>{% endfor %}
+      </tbody></table></div></details>
+    </section>
+    <section class="panel outcomes"><div class="section-head"><div><h2>Demandes confirmées</h2><p>Formulaires acceptés après envoi</p></div><span class="side-icon">{{ icon('leads') }}</span></div>
+      {% if leads %}<ul class="bars">{% for row in leads %}<li><div><span>{{ row.name }}</span><strong>{{ num(row.count) }}</strong></div><progress max="100" value="{{ row.percent }}">{{ row.percent }} %</progress></li>{% endfor %}</ul>
+      {% else %}<p class="empty-inline">Aucune demande confirmée sur cette période.</p>{% endif %}
+      <p class="panel-note">Brochures BTS, demandes de session, visites de l’école, Club Partenaires et chat. Les accès au formulaire CRM, à Calendly ou aux candidatures externes figurent dans les clics.</p>
+    </section>
+  </div>
+  <section class="panel list-panel" id="pages"><div class="section-head"><div><h2>Pages les plus consultées</h2><p>La dernière colonne rapporte les demandes confirmées à 100 vues de la même page.</p></div><a class="secondary" href="{{ link(export='pages') }}">{{ icon('download') }} Exporter les pages</a></div>
+    {% if pages %}
+    <div class="table-scroll"><table class="ranking" id="page-table"><thead><tr><th scope="col">Page</th>
+    {% for k,label in [('views','Vues'),('clicks','Clics'),('leads','Demandes'),('rate','Pour 100 vues')] %}<th scope="col"{% if loop.first %} aria-sort="descending"{% endif %}><button type="button" data-sort="{{ k }}">{{ label }} <span aria-hidden="true">↕</span></button></th>{% endfor %}
+    </tr></thead><tbody>
+    {% for row in pages %}<tr data-views="{{ row.views }}" data-clicks="{{ row.clicks }}" data-leads="{{ row.leads }}" data-rate="{{ row.rate if row.rate is not none else '' }}">
+      <th scope="row"><a href="{{ link(page=row.path) }}">{{ row.name }}</a><small>{{ row.path }}</small></th><td><strong>{{ num(row.views) }}</strong></td><td>{{ num(row.clicks) }}</td><td>{{ num(row.leads) }}</td><td>{{ (row.rate|string|replace('.', ',')) if row.rate is not none else '—' }}</td>
+    </tr>{% endfor %}
+    </tbody></table></div>
+    {% if pages|length>8 %}<button class="more" type="button" data-table="page-table" hidden>Voir toutes les pages ({{ pages|length }})</button>{% endif %}
+    {% else %}<p class="empty-inline">Aucune page à afficher sur la période sélectionnée.</p>{% endif %}
+  </section>
+  <section class="panel list-panel" id="clics"><div class="section-head"><div><h2>Où les visiteurs cliquent</h2><p>Les liens et boutons les plus utilisés, avec leur page et leur emplacement.</p></div></div>
+    {% if clicks %}<div class="table-scroll"><table class="ranking" id="click-table"><thead><tr><th>Action ou destination</th><th>Page de départ</th><th>Emplacement</th><th>Clics</th></tr></thead><tbody>
+    {% for row in clicks %}<tr><th scope="row">{{ row.name }}</th><td><a href="{{ link(page=row.path) }}">{{ row.page }}</a></td><td><span class="zone">{{ row.zone }}</span></td><td><strong>{{ num(row.count) }}</strong></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if clicks|length>8 %}<button class="more" type="button" data-table="click-table" hidden>Voir tous les emplacements ({{ clicks|length }})</button>{% endif %}
+    {% else %}<p class="empty-inline">Aucun clic mesuré sur cette période.</p>{% endif %}
+  </section>
+  <div class="split">
+    {% for title,sub,rows,empty in [('Origine des entrées','Provenance des arrivées sur le site',channels,'Aucune entrée mesurée.'),('Appareils utilisés','Répartition des pages vues',devices,'Aucune consultation mesurée.')] %}
+      <section class="panel distribution"><div class="section-head"><div><h2>{{ title }}</h2><p>{{ sub }}</p></div></div>
+        {% if rows %}<ul class="bars">{% for row in rows %}<li><div><span>{{ row.name }}</span><span><b>{{ num(row.count) }}</b><small>{{ row.percent }} %</small></span></div><progress max="100" value="{{ row.percent }}">{{ row.percent }} %</progress></li>{% endfor %}</ul>
+        {% else %}<p class="empty-inline">{{ empty }}</p>{% endif %}
+      </section>
+    {% endfor %}
+  </div>
+  <footer class="method"><details><summary>Comment lire ces chiffres ?</summary>
+    <p>Une entrée correspond à une arrivée sur le site. Une personne peut revenir plusieurs fois. Une page consultée à nouveau compte pour une nouvelle vue. Les clics répétés comptent séparément.</p>
+    <p>Seules les interactions mesurées sur le domaine officiel figurent ici. Les visites exclues par le navigateur, les pages d’administration et le site de test sont écartés. Google regroupe les arrivées dont le référent est Google, indépendamment du caractère publicitaire du lien.</p>
+    <p>Les variations comparent deux périodes de même durée lorsque la période précédente est intégralement couverte et que sa valeur est supérieure à zéro. La journée en cours est partielle.</p>
+  </details><p>Actualisé à {{ now.strftime('%H h %M') }} · Paris</p></footer>
+  <script id="audience-series" type="application/json">{{ series|tojson }}</script>
+{% endif %}
+</main>
+</body></html>

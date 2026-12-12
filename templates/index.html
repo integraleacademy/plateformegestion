@@ -65,6 +65,13 @@
     .recent-acceptes li::before { color: #20a35c; content: '• '; font-weight: 900; }
     .footer { padding: 22px 24px 32px; color: #8390a5; font-size: 12px; }
     @media (max-width: 720px) { .dashboard-topbar-inner, .dashboard-shell { width: min(100% - 28px, 1560px); } .dashboard-topbar-inner { min-height: 76px; } .logo { width: 43px; height: 43px; } .dashboard-intro { display: block; } .dashboard-intro p { margin-top: 12px; } .grid { grid-template-columns: 1fr; } .recent-acceptes.card { grid-column: auto; } }
+    .cockpit-entry { display:flex; align-items:center; gap:18px; padding:24px 28px; margin:0 0 22px; background:radial-gradient(ellipse at 75% 150%, #244c7e, transparent 62%),#101c33; color:white; border:1px solid #293d5c; border-radius:20px; box-shadow:0 10px 24px #17203314; text-decoration:none; transition:box-shadow .2s; }
+    .cockpit-entry:hover { box-shadow:0 12px 30px #17203333; color:#fff; }
+    .cockpit-entry img { width:52px; height:52px; }
+    .cockpit-entry strong { font-size:24px; letter-spacing:-.04em; }
+    .cockpit-entry small { display:block; font-size:14px; color:#bacce4; margin-top:5px; }
+    .cockpit-entry b { margin-left:auto; background:#f6d69a; color:#15213a; padding:14px 20px; border-radius:11px; font-size:14px; white-space:nowrap; }
+    @media(max-width:680px) { .cockpit-entry{padding:18px;gap:12px;flex-wrap:wrap} .cockpit-entry strong{font-size:20px} .cockpit-entry img{width:36px} .cockpit-entry small{max-width:210px;font-size:12px} .cockpit-entry b{width:100%;text-align:center} }
   </style>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/saas-dialogs.css') }}">
   <script src="{{ url_for('static', filename='js/saas-dialogs.js') }}" defer></script>
@@ -93,6 +100,13 @@
           </div>
           <p>Accédez à vos applications métiers et visualisez les actions qui demandent votre attention.</p>
         </div>
+        {% if show_cockpit %}
+        <a class="cockpit-entry" href="{{ url_for('cockpit.home') }}">
+          <img src="{{ url_for('cockpit.static', filename='mark.svg') }}" alt="">
+          <span><strong>Intégrale Cockpit</strong><small>Tableau de bord de direction · Activité, priorités et sessions</small></span>
+          <b>Ouvrir le cockpit &nbsp; →</b>
+        </a>
+        {% endif %}
 <div class="grid">
   {% if show_finance %}
   <a class="card" href="{{ url_for('integrale_finance.home') }}">
@@ -102,13 +116,6 @@
     <div class="notif wait">Intégrale Academy · Lecture seule</div>
   </a>
   {% endif %}
-
-  <a class="card" href="{{ url_for('cockpit_home') }}" target="_blank" rel="noopener noreferrer">
-    <span class="app-icon app-icon--emoji" aria-hidden="true" style="background:#15233d;color:#edc77f">◈</span>
-    <div class="title">Intégrale Cockpit</div>
-    <div class="desc">Tableau de bord de direction et priorités du groupe</div>
-    <div class="notif" style="background:#fff3dc;color:#785114">Démo privée · Données fictives</div>
-  </a>
 
   <a class="card" href="{{ url_for('site_audience.dashboard') }}">
     <span class="app-icon app-icon--emoji" aria-hidden="true">📊</span>

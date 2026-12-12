@@ -44,6 +44,7 @@ from yousign_service import YousignClient, YousignError, detect_yousign_environm
 from prospecting import prospecting_bp
 from services.noel_wishlist import install_noel
 from services.site_audience import install_site_audience
+from services.integrale_finance import finance_blueprint
 from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
@@ -109,6 +110,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 app = Flask(__name__)
 _invoice_creation_lock = threading.Lock()
 app.register_blueprint(prospecting_bp)
+app.register_blueprint(finance_blueprint)
 app.secret_key = os.environ.get("SECRET_KEY", "change-me")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", "/mnt/data")
@@ -430,6 +432,14 @@ def protect_all_routes():
     if request.endpoint == "site_audience.ingest":
         return None  # The website authenticates writes with its dedicated service key.
     path = request.path
+
+    if request.blueprint == "integrale_finance":
+        redirect_response = require_fresh_admin_session(request.path)
+        if redirect_response is not None:
+            return redirect_response
+        if not ADMIN_USER or session.get("admin_email") != ADMIN_USER:
+            abort(403)
+        return None
 
     # Server-to-server room endpoints validate their own shared bearer token.
     if path.startswith("/api/shared-rooms/"):
@@ -7182,7 +7192,8 @@ def index():
         "index.html",
         title="Plateforme de gestion Intégrale Academy",
         formateurs_non_conformes=nb_non_conformes,
-        shortcuts=load_shortcuts()
+        shortcuts=load_shortcuts(),
+        show_finance=bool(ADMIN_USER and session.get("admin_email") == ADMIN_USER),
     )
 
 

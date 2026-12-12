@@ -94,6 +94,15 @@
           <p>Accédez à vos applications métiers et visualisez les actions qui demandent votre attention.</p>
         </div>
 <div class="grid">
+  {% if show_finance %}
+  <a class="card" href="{{ url_for('integrale_finance.home') }}">
+    <img class="app-icon" src="{{ url_for('integrale_finance.asset', filename='mark.svg') }}" alt="">
+    <div class="title">Intégrale Finance</div>
+    <div class="desc">Trésorerie du groupe, rentabilité des formations et simulateur de décisions.</div>
+    <div class="notif wait">Démonstration · Données fictives</div>
+  </a>
+  {% endif %}
+
   <a class="card" href="{{ url_for('cockpit_home') }}" target="_blank" rel="noopener noreferrer">
     <span class="app-icon app-icon--emoji" aria-hidden="true" style="background:#15233d;color:#edc77f">◈</span>
     <div class="title">Intégrale Cockpit</div>

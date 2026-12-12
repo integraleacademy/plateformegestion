@@ -44,6 +44,7 @@ from yousign_service import YousignClient, YousignError, detect_yousign_environm
 from prospecting import prospecting_bp
 from services.noel_wishlist import install_noel
 from services.site_audience import install_site_audience
+from services import cockpit
 from services.integrale_finance import finance_blueprint
 from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
@@ -117,6 +118,7 @@ DATA_DIR = os.environ.get("DATA_DIR", "/mnt/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 install_noel(app, DATA_DIR, lambda: is_admin_session_valid())
 install_site_audience(app, DATA_DIR)
+cockpit.install(app, sys.modules[__name__])
 SHORTCUTS_DATA_DIR = os.path.join(DATA_DIR, "shortcuts")
 SHORTCUTS_FILE = os.path.join(SHORTCUTS_DATA_DIR, "shortcuts.json")
 SHORTCUT_UPLOAD_DIR = os.path.join(SHORTCUTS_DATA_DIR, "images")
@@ -342,7 +344,7 @@ GLOBAL_DEFAULT_ZOOM_STYLE = """
 
 @app.after_request
 def apply_global_default_zoom(response):
-    if request.blueprint == "noel":
+    if request.blueprint in {"noel", "cockpit"}:
         return response
     if request.endpoint in {"sessions_home", "personal_planner.index", "site_audience.dashboard"}:
         return response
@@ -411,6 +413,7 @@ def login():
             session["admin_logged"] = True
             session["admin_email"] = email
             session["admin_session_version"] = ADMIN_SESSION_VERSION
+            cockpit.start_access()
             return redirect(request.args.get("next") or url_for("index"))
 
 
@@ -421,6 +424,7 @@ def login():
 
 @app.route("/logout")
 def logout():
+    cockpit.end_access()
     session.clear()
     return redirect(url_for("login"))
 
@@ -433,7 +437,7 @@ def protect_all_routes():
         return None  # The website authenticates writes with its dedicated service key.
     path = request.path
 
-    if request.blueprint == "integrale_finance":
+    if request.blueprint in {"integrale_finance", "cockpit"}:
         redirect_response = require_fresh_admin_session(request.path)
         if redirect_response is not None:
             return redirect_response
@@ -7193,19 +7197,9 @@ def index():
         title="Plateforme de gestion Intégrale Academy",
         formateurs_non_conformes=nb_non_conformes,
         shortcuts=load_shortcuts(),
+        show_cockpit=bool(ADMIN_USER and session.get("admin_email") == ADMIN_USER),
         show_finance=bool(ADMIN_USER and session.get("admin_email") == ADMIN_USER),
     )
-
-
-@app.get("/cockpit/", strict_slashes=False)
-@login_required
-def cockpit_home():
-    """Open the private leadership demo from an authenticated platform session."""
-    response = redirect("https://integrale-cockpit-demo.integralesecuritefor.chatgpt.site/")
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    return response
 
 
 @app.route("/shortcuts", methods=["GET"])

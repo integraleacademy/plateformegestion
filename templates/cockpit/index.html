@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="cockpit-token" content="{{ csrf }}">
+  <title>Intégrale Cockpit · Direction</title>
+  <link rel="icon" href="/cockpit/assets/mark.svg">
+  <link rel="stylesheet" href="/cockpit/assets/cockpit.css">
+  <script src="/cockpit/assets/cockpit.js" defer></script>
+</head>
+<body>
+  <aside id="rail">
+    <a class="brand" href="#accueil"><img width="42" height="42" src="/cockpit/assets/mark.svg" alt=""><span>Intégrale<b>COCKPIT</b></span></a>
+    <nav id="nav" aria-label="Pilotage"></nav>
+    <div class="rail-foot">
+      <a href="/"><span data-icon="ArrowLeft"></span>Plateforme Gestion</a>
+      <a href="/logout"><span data-icon="LogOut"></span>Déconnexion</a>
+    </div>
+  </aside>
+  <button id="veil" aria-label="Fermer le menu" data-act="menu"></button>
+  <main>
+    <header>
+      <button class="icon mobile" aria-label="Menu" data-act="menu" data-icon="Menu"></button>
+      <a class="mobile logo" href="#accueil">Cockpit</a>
+      <button class="search" data-act="search" aria-label="Rechercher"><span data-icon="Search"></span><span>Rechercher dans le cockpit</span><kbd>⌘ K</kbd></button>
+      <div class="spacer"></div>
+      <button data-act="theme" class="icon" aria-label="Changer de thème" id="theme" data-icon="Moon"></button>
+      <button data-act="refresh" class="icon" id="refresh" aria-label="Actualiser" data-icon="RefreshCw"></button>
+      <a href="#priorites" class="icon" aria-label="Priorités"><span data-icon="Bell"></span><i id="dot" hidden></i></a>
+      <button class="gold" data-act="assistant"><span data-icon="Sparkles"></span><span>Aide à la décision</span></button>
+    </header>
+    <div class="wrap">
+      <section class="headline">
+        <div><div class="eyebrow" id="date">DIRECTION DU GROUPE</div><h1 id="page-title">Vue d’ensemble</h1></div>
+        <div class="tools">
+          <label id="location"><span data-icon="MapPin"></span><select id="centre" aria-label="Centre de formation">
+            <option value="">Tous les centres</option>{% for c in centres[1:] %}<option>{{ c }}</option>{% endfor %}
+          </select></label>
+          <label id="range"><span data-icon="CalendarDays"></span><select id="period" aria-label="Période du site">
+            <option value="jour">Aujourd’hui</option><option value="veille">Hier</option>
+            <option value="7" selected>7 derniers jours</option><option value="30">30 derniers jours</option>
+            <option value="semaine">Cette semaine</option><option value="mois">Ce mois</option>
+          </select></label>
+          <button class="primary" data-act="new"><span data-icon="Plus"></span>Ajouter</button>
+        </div>
+      </section>
+      <div id="status" role="status">Lecture des sources de direction…</div>
+      <div id="content"><section class="panel"><div class="skeleton"></div></section></div>
+      <noscript>Activez JavaScript pour afficher les indicateurs du cockpit.</noscript>
+      <footer>Intégrale Group · Accès direction <a href="#sources">Sources et synchronisations ↗</a></footer>
+    </div>
+  </main>
+  <dialog id="detail"><div id="detail-inner"></div></dialog>
+  <dialog id="edit">
+    <form id="form">
+      <div class="modal-top"><h2 id="editor-title">Nouvelle action</h2><button class="icon" type="button" aria-label="Fermer" data-act="close" data-icon="X"></button></div>
+      <div class="fields">
+        <label>Type<select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></label>
+        <label>Société<select name="entity">{% for e in entities %}<option>{{ e }}</option>{% endfor %}</select></label>
+        <label class="full">Intitulé<input name="title" required maxlength="200" placeholder="Action à mener ou résultat attendu"></label>
+        <label>Responsable<input name="owner" maxlength="120" placeholder="Nom ou équipe"></label>
+        <label>Échéance<input name="due" type="date"></label>
+        <label>Centre<select name="centre">{% for c in centres %}<option>{{ c }}</option>{% endfor %}</select></label>
+        <label id="done-slot">État<select name="state"><option value="open">En cours</option><option value="closed">Terminé</option></select></label>
+        <fieldset id="project" class="full" hidden>
+          <label>Budget prévu<input name="budget" maxlength="50"></label>
+          <label>Dépendances<input name="dependency" maxlength="300"></label>
+          <label class="full">Risques ou blocages<input name="risk" maxlength="500"></label>
+          <div class="full">Étapes du projet <span class="muted">· L’avancement dépend des étapes cochées</span></div>
+          <div class="full" id="milestones"></div>
+          <button type="button" class="outline" data-act="step">Ajouter une étape</button>
+        </fieldset>
+        <fieldset id="goal" class="full" hidden>
+          <label>Cible<input name="target" type="number" step="any" min="0.01" max="1000000000000"></label>
+          <label>Réalisé<input name="actual" type="number" step="any" min="0" max="1000000000000" value="0"></label>
+          <label class="full">Unité et période<input name="unit" maxlength="48" placeholder="Contrats, rentrée, mois ou année"></label>
+        </fieldset>
+        <label class="full">Notes et décisions<textarea name="notes" rows="3" maxlength="3000" placeholder="Précisez la prochaine action, la source ou le document associé."></textarea></label>
+      </div>
+      <p class="muted">Suivi interne réservé à la direction. L’attribution n’envoie aucun message.</p>
+      <div class="error" role="alert" id="form-error"></div>
+      <div class="modal-actions"><button type="button" class="outline" data-act="close">Annuler</button><button type="submit" class="primary">Enregistrer</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

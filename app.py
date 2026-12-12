@@ -7186,6 +7186,17 @@ def index():
     )
 
 
+@app.get("/cockpit/", strict_slashes=False)
+@login_required
+def cockpit_home():
+    """Open the private leadership demo from an authenticated platform session."""
+    response = redirect("https://integrale-cockpit-demo.integralesecuritefor.chatgpt.site/")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 @app.route("/shortcuts", methods=["GET"])
 def shortcuts_data():
     return jsonify(load_shortcuts())

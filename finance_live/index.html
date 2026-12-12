@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="mode" content="academy-readonly">
+  <title>Intégrale Finance · Intégrale Academy</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./live.css">
+  <script type="module" src="./live.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <img src="./mark.svg" width="39" height="39" alt="">
+      <div><strong>Intégrale</strong><em>FINANCE</em></div>
+    </div>
+    <nav aria-label="Pilotage"></nav>
+    <div class="navFoot">
+      <a class="navItem platformHome" href="./demo">Démo · Données fictives</a>
+      <a class="navItem platformHome" href="../">Plateforme Gestion</a>
+      <a class="profile" href="../logout"><span class="avatar">IF</span>Se déconnecter</a>
+    </div>
+  </aside>
+  <div class="mask" data-do="menu"></div>
+  <div class="shell">
+    <header>
+      <div class="row"><button id="menu" class="square mobile" data-do="menu" aria-label="Navigation">☰</button>
+        <strong>Intégrale Academy</strong>
+      </div>
+      <div class="row" id="actions"></div>
+    </header>
+    <main>
+      <div class="between wrap titleBlock">
+        <div><h1>Vue d’ensemble</h1><p id="subtitle">Lecture des sources…</p></div>
+        <div id="tools" class="actions"></div>
+      </div>
+      <div id="content" class="stack" aria-live="polite"></div>
+    </main>
+  </div>
+</body>
+</html>

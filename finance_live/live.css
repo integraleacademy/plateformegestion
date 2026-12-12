@@ -1,0 +1,42 @@
+a.profile {text-decoration:none}
+#tools select {max-width:100%}
+#actions .pill {white-space:nowrap}
+#content .value {font-size:clamp(1.35rem,1.8vw,2rem);overflow-wrap:anywhere;white-space:normal}
+#content .metric {align-content:space-between}
+#content .metric .trend {white-space:normal}
+#content .unavailable {color:var(--sub);font-size:1.04rem;line-height:2.1}
+#content .source {align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+#content .source:last-child {border-bottom:none;padding-bottom:0}
+.source .details {flex:1;min-width:0}
+.source small {display:block}
+#content .bar {height:7px;display:block;margin:6px 0;background:var(--soft)}
+#content .bar i {background:var(--blue)}
+#content .rank {display:grid;grid-template-columns: minmax(100px,1fr) 1.4fr 66px;align-items:center;gap:12px;font-size:.88rem}
+#content .rank strong {text-align:right}
+#content .empty {padding:24px 12px}
+#content .lead {font-size:1.1rem;line-height:1.65}
+#question {flex:1;min-width:160px}
+#content .itembtn {gap:16px}
+#content .muted {line-height:1.6}
+#content .scroll {max-height:62vh}
+#content th {position:sticky;top:0;background:var(--soft);z-index:1}
+#content .source .pill {flex-shrink:0}
+#content .metricTitle {white-space:normal}
+@media (max-width:700px) {
+  #actions .pill {display:none}
+  .titleBlock {gap:14px}
+  #content .metric {display:flex;flex-direction:column;align-items:flex-start}
+  #content .value {font-size:1.34rem}
+  #content .unavailable {font-size:.94rem}
+  #content .rank {grid-template-columns:1fr .8fr 50px}
+  #tools {max-width:100%}
+}
+@media print {
+  aside,header,#tools,.mask,.btn,.square {display:none}
+  .shell {margin:0}
+  main {padding:0}
+  #content .scroll {max-height:none;overflow:visible}
+  body,.card,.metric {background:white;color:black}
+  .card,.metric,tr {break-inside:avoid}
+  .shell:before {content:"Intégrale Finance · Intégrale Academy · Confidentiel"}
+}

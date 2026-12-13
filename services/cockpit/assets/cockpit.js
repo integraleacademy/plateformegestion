@@ -65,7 +65,6 @@ const nav = [
   ["admissions", "CFA et admissions", "BookOpen"],
   ["audience", "Acquisition", "MousePointerClick"],
   ["conformite", "Conformité", "ShieldCheck"],
-  ["finance", "Intégrale Finance", "Wallet", "Finances"],
   ["agenda", "Agenda", "CalendarDays", "Organisation"],
   ["actions", "Tâches et projets", "FolderKanban"],
   ["equipe", "Équipe et objectifs", "UsersRound"],
@@ -352,7 +351,7 @@ function overview() {
  ${stat("Inscrits en cours", number(active.sold), data.planning ? active.known + " / " + active.total + " sessions renseignées" : "Planning indisponible", "#formations", "GraduationCap", "green")}
  ${stat("Remplissage à 30 j", next.fill, data.planning ? next.covered + " / " + next.total + " sessions renseignées" : "Planning indisponible", "#formations", "Gauge", "goldtone")}</div>
  ${warnings.length ? `<p class="notice warn">${esc(warnings.join(" · "))}</p>` : ""}
- ${financeSummary()}<div class="split">${chart()}${panel("À traiter", alertRows(topAlerts(4), 4), link("#priorites", "Tout voir"), alertList.length + " priorités détectées")}</div>
+ <div class="split">${chart()}${panel("À traiter", alertRows(topAlerts(4), 4), link("#priorites", "Tout voir"), alertList.length + " priorités détectées")}</div>
  <div class="thirds">${["commercial", "admissions", "conformite"].map((p, i) => panel(["Relation client", "Admissions et contrats", "Contrôles"][i], queueRows(metrics.filter((m) => m[3] === p && m[4] != null).slice(0, 3)), link("#" + p, "Détail"))).join("")}</div>
  ${panel("Prochains démarrages", trainingRows(list), link("#formations", "Toutes les sessions"))}`;
 }
@@ -513,7 +512,7 @@ function team() {
 function queues(p) {
   const entries = metrics.filter((m) => m[3] === p);
   if (p === "commercial")
-    return `${financeSummary(true)}<div class="split">${panel("Demandes et opérations", queueRows(entries), link(urls.crm[1], "Accéder au CRM"), "Dossiers en cours · tous centres")}${funnel()}</div>${panel("Suivi des ventes", "<p>Les devis à envoyer et demandes d’assistance sont comptés séparément. Le CRM reste la référence pour les relances nominatives. Les montants des conversions valorisées ne constituent pas un chiffre d’affaires comptable.</p>", link(urls.crm[1], "Fiches CRM"))}`;
+    return `<div class="split">${panel("Demandes et opérations", queueRows(entries), link(urls.crm[1], "Accéder au CRM"), "Dossiers en cours · tous centres")}${funnel()}</div>${panel("Suivi des ventes", "<p>Les devis à envoyer et demandes d’assistance sont comptés séparément. Le CRM reste la référence pour les relances nominatives.</p>", link(urls.crm[1], "Fiches CRM"))}`;
   if (p === "admissions")
     return `<div class="half">${panel("Candidatures", queueRows(entries.slice(0, 2)), link(urls.admissions[1], "Admissions"), "Cumul du portail, toutes promotions confondues")}${panel("Contrats d’apprentissage", queueRows(entries.slice(2)), link(urls.contrats[1], "Contrats"))}</div>${panel("Objectifs par promotion", itemCards(data.items.filter((i) => i.kind === "Objectif" && i.entity === "Intégrale Academy")), action("new", "Créer un objectif", "Objectif"), "Précisez la formation, la rentrée et le nombre de contrats déjà signés. Les compteurs globaux ne sont pas affectés à une promotion.")}`;
   return `<div class="half">${panel("Suivi interne CNAPS", queueRows(entries.filter((m) => m[0] === "cnaps")), link(urls.cnaps[1], "Dossiers"), "Lecture des compteurs internes. Aucune déclaration transmise.")}${panel("Pièces et dotations", queueRows(entries.filter((m) => m[0] !== "cnaps")))}</div>${panel("Échéances réglementaires", itemCards(data.items.filter((i) => i.kind === "Échéance" && !i.done)), action("new", "Ajouter une échéance", "Échéance"), "Suivi manuel des obligations et renouvellements · alerte à 7 jours")}`;
@@ -534,7 +533,7 @@ function sourcesPage() {
     ) +
     panel(
       "Périmètre des données",
-      `<div class="stack"><p>Les séries du site et le suivi VTC concernent Intégrale Academy. Le filtre de période agit sur ces données et les ventes et factures disponibles. Les compteurs métier indiquent l’état actuel de tous les centres.</p><p>Le centre filtre le planning, les tâches et les priorités locales. Les alertes globales restent visibles dans « Tous les centres ». Le taux de remplissage porte sur les sessions dont l’effectif et la capacité sont connus. Un stagiaire présent sur deux sessions compte deux inscriptions.</p><p>Les ventes et factures proviennent exclusivement des flux autorisés d’Intégrale Finance. Les soldes bancaires, dépenses publicitaires et données nominatives de prospection ne sont pas alimentés ici. Aucune estimation de vente n’est utilisée.</p><p>La saisie de direction reste dans le registre. Aucun envoi à une équipe ou à une administration n’est effectué.</p></div>`,
+      `<div class="stack"><p>Les séries du site et le suivi VTC concernent Intégrale Academy. Le filtre de période agit sur ces données. Les compteurs métier indiquent l’état actuel de tous les centres.</p><p>Le centre filtre le planning, les tâches et les priorités locales. Les alertes globales restent visibles dans « Tous les centres ». Le taux de remplissage porte sur les sessions dont l’effectif et la capacité sont connus. Un stagiaire présent sur deux sessions compte deux inscriptions.</p><p>Les soldes bancaires, dépenses publicitaires et données nominatives de prospection ne sont pas alimentés ici. Aucune estimation de vente n’est utilisée.</p><p>La saisie de direction reste dans le registre. Aucun envoi à une équipe ou à une administration n’est effectué.</p></div>`,
       action("audit", "Journal des modifications"),
     )
   );
@@ -590,7 +589,6 @@ function render() {
     "briefing",
     "sources",
     "priorites",
-    "finance",
   ].includes(page);
   $("#location").hidden = ![
     "accueil",
@@ -613,15 +611,8 @@ function render() {
   $("#dot").hidden = !alertList.some((a) => a.rank < 2);
   const unavailable = Object.keys(urls).filter((k) => k !== "crm" && (!source(k)?.values || source(k).stale));
   $("#status").innerHTML =
-    `<i class="live"></i>Lecture à ${clock(data.at)} · Paris ${localError ? pill("Actualisation en échec · ancienne lecture", "bad") : ""}${fetching ? pill("Synchronisation…", "neutral") : unavailable.length ? `<a href="#sources">${unavailable.length} source(s) à vérifier</a>` : link("#sources", "État des sources")}${$("#range").hidden ? "" : "<span>Période du site et des ventes</span>"}${centre && !$("#location").hidden ? "<span>Centre · planning et suivi interne</span>" : ""}`;
+    `<i class="live"></i>Lecture à ${clock(data.at)} · Paris ${localError ? pill("Actualisation en échec · ancienne lecture", "bad") : ""}${fetching ? pill("Synchronisation…", "neutral") : unavailable.length ? `<a href="#sources">${unavailable.length} source(s) à vérifier</a>` : link("#sources", "État des sources")}${$("#range").hidden ? "" : "<span>Période du site</span>"}${centre && !$("#location").hidden ? "<span>Centre · planning et suivi interne</span>" : ""}`;
   const pages = {
-    finance: () =>
-      financeSummary(true) +
-      panel(
-        "Synthèse financière",
-        "<p>Consultez les inscriptions, les formations et les sources de facturation dans le module financier de la plateforme.</p>",
-        link("/finance/", "Ouvrir Intégrale Finance"),
-      ),
     accueil: overview,
     formations: trainings,
     agenda,
@@ -1084,52 +1075,3 @@ refresh();
 setInterval(() => {
   if (!document.hidden && !fetching && !$("dialog[open]")) refresh();
 }, 120000);
-
-function financeSummary(full = false) {
-  const rows = [
-    ["ventes", "Ventes CRM", "Conversions valorisées"],
-    ["facturation", "Factures émises TTC", "Pièces émises"],
-  ];
-  const any = rows.some(([key]) => feeds[key]?.values?.available);
-  if (!full && !any) return "";
-  const result = rows
-    .map(([key, title, desc]) => {
-      const batch = feeds[key],
-        v = batch?.values;
-      const valid = v?.available && data.end >= v.since;
-      const days = valid
-        ? Object.entries(v.days)
-            .filter(([date]) => date >= data.start && date <= data.end)
-            .map(([, row]) => row)
-        : [];
-      const sub = valid
-        ? desc +
-          " · " +
-          number(sum(days, (r) => r.count)) +
-          " · " +
-          (data.start < v.since ? "depuis le " + day(v.since, true) + " · " : "") +
-          (batch.stale ? "lecture ancienne · " : "") +
-          clock(v.as_of) +
-          (v.excluded ? " · " + number(v.excluded) + " ligne(s) exclue(s)" : "")
-        : v?.available === false
-          ? "Autorisation de lecture à configurer"
-          : fetching
-            ? "Lecture en cours…"
-            : "Indisponible sur cette période";
-      const total = valid
-        ? (sum(days, (r) => r.amount) / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" })
-        : "—";
-      return `<a class="row" href="/finance/"><span class="grow"><strong>${title}</strong><small>${esc(sub)}</small></span><b>${esc(total)}</b>${icon("ArrowUpRight")}</a>`;
-    })
-    .join("");
-  return panel(
-    "Ventes et facturation",
-    result,
-    link("/finance/", "Intégrale Finance"),
-    "Du " +
-      day(data.start) +
-      " au " +
-      day(data.end) +
-      " · Les ventes et les factures se recoupent. Les encaissements restent distincts.",
-  );
-}

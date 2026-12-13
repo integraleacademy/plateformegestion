@@ -45,7 +45,6 @@ from prospecting import prospecting_bp
 from services.noel_wishlist import install_noel
 from services.site_audience import install_site_audience
 from services import cockpit
-from services.integrale_finance import finance_blueprint
 from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
@@ -111,7 +110,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 app = Flask(__name__)
 _invoice_creation_lock = threading.Lock()
 app.register_blueprint(prospecting_bp)
-app.register_blueprint(finance_blueprint)
 app.secret_key = os.environ.get("SECRET_KEY", "change-me")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", "/mnt/data")
@@ -437,7 +435,10 @@ def protect_all_routes():
         return None  # The website authenticates writes with its dedicated service key.
     path = request.path
 
-    if request.blueprint in {"integrale_finance", "cockpit"}:
+    if path == "/finance" or path.startswith("/finance/"):
+        abort(410)
+
+    if request.blueprint == "cockpit":
         redirect_response = require_fresh_admin_session(request.path)
         if redirect_response is not None:
             return redirect_response
@@ -7198,7 +7199,6 @@ def index():
         formateurs_non_conformes=nb_non_conformes,
         shortcuts=load_shortcuts(),
         show_cockpit=bool(ADMIN_USER and session.get("admin_email") == ADMIN_USER),
-        show_finance=bool(ADMIN_USER and session.get("admin_email") == ADMIN_USER),
     )
 
 

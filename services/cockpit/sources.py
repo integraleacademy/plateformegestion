@@ -286,8 +286,6 @@ def remote(host, path):
     with _lock, ThreadPoolExecutor(max_workers=8) as pool:
         futures = {k: pool.submit(cached, k, lambda key=k: counters(host, key)) for k in FEEDS}
         futures["effectifs"] = pool.submit(cached, "effectifs", session_catalogue.registered_counts)
-        for name in ("ventes", "facturation"):
-            futures[name] = pool.submit(cached, name, lambda key=name: finance_read(key))
         vtc = pool.submit(cached, "vtc", lambda: sync_vtc(path))
         response = {}
         for key, future in futures.items():
@@ -297,33 +295,6 @@ def remote(host, path):
                 data = {k[9:]: n for k, n in data.items() if k.startswith("platform-")}
             response[key] = {"values": data, "at": batch["at"], "stale": batch["stale"]}
         return {"feeds": response, "synced": vtc.result()["values"]}
-
-
-def finance_read(name):
-    """Reuse the validated Finance feed, discard all references and non-financial fields."""
-    from services import finance_sources
-
-    kind, rows_key, env = {
-        "ventes": ("sales", "sales", "FINANCE_CRM_READ_KEY"),
-        "facturation": ("billing", "invoices", "FINANCE_BILLING_READ_KEY"),
-    }[name]
-    if not os.environ.get(env):
-        return {"available": False}
-    snapshot = finance_sources.read("crm" if name == "ventes" else "billing")
-    if snapshot.get("kind") != kind:
-        raise ValueError
-    days = {}
-    for entry in snapshot[rows_key]:
-        day = days.setdefault(entry["date"], {"count": 0, "amount": 0})
-        day["count"] += 1
-        day["amount"] += entry["amount"]
-    return {
-        "available": True,
-        "days": days,
-        "since": snapshot["since"],
-        "as_of": snapshot["as_of"],
-        "excluded": snapshot["excluded"],
-    }
 
 
 def warm_up(host):
@@ -365,12 +336,6 @@ def warm_up(host):
                 results = remote(host, site_path)
                 for key, batch in results["feeds"].items():
                     status = "available" if batch["values"] is not None else "unavailable"
-                    if (
-                        key in ("ventes", "facturation")
-                        and batch["values"]
-                        and batch["values"].get("available") is False
-                    ):
-                        status = "unconfigured"
                     host.app.logger.info("cockpit_read source=%s state=%s", key, status)
         except Exception as exc:  # noqa: BLE001 - background readiness is non-blocking
             host.app.logger.warning("cockpit_read state=unavailable (%s)", type(exc).__name__)

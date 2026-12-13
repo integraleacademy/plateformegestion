@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import app as host
-from services import finance_sources, site_audience
+from services import site_audience
 from services.cockpit import sources
 
 
@@ -61,7 +61,7 @@ def test_native_home_and_reauthentication(logged):
     c, _ = logged
     home = c.get("/")
     assert home.status_code == 200 and b'href="/cockpit/"' in home.data
-    assert b"chatgpt.site" not in home.data and b'href="/finance/"' in home.data
+    assert b"chatgpt.site" not in home.data and b'href="/finance/"' not in home.data
     assert home.data.index(b"cockpit-entry") < home.data.index(b'<div class="grid">')
     for path in ("/cockpit/", "/cockpit"):
         r = c.get(path)
@@ -71,6 +71,16 @@ def test_native_home_and_reauthentication(logged):
         s.pop("cockpit_access")
     assert "/login?next=/cockpit/" in c.get("/cockpit/").location
     assert c.get("/cockpit/api/view").status_code == 401
+
+
+def test_retired_finance_module(logged):
+    client, _ = logged
+    script = client.get("/cockpit/assets/cockpit.js")
+    assert script.status_code == 200
+    assert b"/finance/" not in script.data and "Intégrale Finance" not in script.text
+    for path in ("/finance", "/finance/", "/finance/demo", "/finance/lecture/crm",
+                 "/finance/lecture/billing", "/finance/fixture.js"):
+        assert client.get(path).status_code == 410
 
 
 def test_role_and_revocation(logged):
@@ -191,39 +201,13 @@ def test_only_counters_leave_server(logged, monkeypatch):
 
     monkeypatch.setattr(sources.requests, "get", lambda *a, **kw: Reply())
     monkeypatch.setattr(sources.session_catalogue, "registered_counts", lambda: {"platform-a": 0, "other": 3})
-    monkeypatch.setattr(sources, "finance_read", lambda name: {"available": False})
     r = c.get("/cockpit/api/feeds")
     assert b"never-forward" not in r.data
     feeds = r.json["feeds"]
     assert feeds["contrats"]["values"] == {"a_traiter": 4, "signature_en_cours": 0}
     assert feeds["effectifs"]["values"] == {"a": 0}
     assert feeds["devis"]["values"] is None
-
-
-def test_finance_only_uses_authorised_types(portal, monkeypatch):
-    monkeypatch.delenv("FINANCE_CRM_READ_KEY", raising=False)
-    assert sources.finance_read("ventes") == {"available": False}
-    monkeypatch.setenv("FINANCE_CRM_READ_KEY", "test")
-    monkeypatch.setattr(finance_sources, "read", lambda key: {"kind": "forms"})
-    with pytest.raises(ValueError):
-        sources.finance_read("ventes")
-    monkeypatch.setattr(
-        finance_sources,
-        "read",
-        lambda key: {
-            "kind": "sales",
-            "sales": [
-                {"date": "2026-01-02", "amount": 5900, "ref": "private"},
-                {"date": "2026-01-02", "amount": 4100, "ref": "private2"},
-            ],
-            "as_of": "2026-01-05T00:00:00+01:00",
-            "since": "2026-01-01",
-            "excluded": 0,
-        },
-    )
-    totals = sources.finance_read("ventes")
-    assert totals["days"]["2026-01-02"] == {"count": 2, "amount": 10000}
-    assert "private" not in json.dumps(totals)
+    assert "ventes" not in feeds and "facturation" not in feeds
 
 
 def test_failed_sources_expire(portal, monkeypatch):

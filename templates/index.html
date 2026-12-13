@@ -108,15 +108,6 @@
         </a>
         {% endif %}
 <div class="grid">
-  {% if show_finance %}
-  <a class="card" href="{{ url_for('integrale_finance.home') }}">
-    <img class="app-icon" src="{{ url_for('integrale_finance.asset', filename='mark.svg') }}" alt="">
-    <div class="title">Intégrale Finance</div>
-    <div class="desc">Ventes, inscriptions et suivi de la facturation.</div>
-    <div class="notif wait">Intégrale Academy · Lecture seule</div>
-  </a>
-  {% endif %}
-
   <a class="card" href="{{ url_for('site_audience.dashboard') }}">
     <span class="app-icon app-icon--emoji" aria-hidden="true">📊</span>
     <div class="title">Statistiques du site</div>

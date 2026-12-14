@@ -82,7 +82,7 @@
 .dates-title span { border-radius:20px; font-weight:700; font-size:14px; color:#36546a; background:#e2ebf1; padding:2px 10px }
 .dates { list-style:none; display:grid; gap:12px; padding:0 }
 .dates li, .schedule .info { border:1px solid var(--line); border-radius:15px; background:white; padding:22px; box-shadow:0 2px 4px #172b3903 }
-.dates li { display:grid; grid-template-columns:145px 1fr auto; align-items:center; gap:18px; overflow-wrap:anywhere }
+.dates li { display:grid; grid-template-columns:145px minmax(0,1fr) auto; align-items:center; gap:18px; overflow-wrap:anywhere }
 .dates time, .unknown { display:grid; border-right:1px solid var(--line); line-height:1.35; padding:4px 12px 4px 0; font-size:15px; color:var(--muted) }
 .dates time strong, .unknown { font-size:17px; color:var(--ink); font-weight:710; letter-spacing:-.025em }
 .exam-heading { flex-wrap:wrap }
@@ -95,6 +95,35 @@
 .confirmed { background:#def4e9; color:#166344 }
 .waiting { background:#fff0cd; color:#805006 }
 .planned { background:#eaf1fa; color:#345e86 }
+.reply-box { display:grid; gap:10px; justify-items:end }
+.reply-box .state { justify-self:end }
+.reply-buttons { display:flex; flex-wrap:wrap; gap:8px }
+.reply-buttons button {
+  display:inline-flex; justify-content:center; align-items:center; gap:5px; background:white;
+  min-height:44px; padding:9px 13px; font:inherit; font-size:15px; font-weight:670;
+  color:var(--ink); border:1px solid #becad2; border-radius:10px; cursor:pointer;
+}
+.reply-buttons [data-answer="present"] { color:white; background:#126247; border-color:#126247 }
+.reply-buttons [data-answer="absent"] { color:#9f322d; background:#fff6f5; border-color:#dcaca6 }
+.reply-buttons #confirm[data-answer="absent"] { color:white; background:#a43b33; border-color:#a43b33 }
+.reply-buttons button:hover:enabled { filter:brightness(.93) }
+.reply-buttons button:disabled { cursor:default; opacity:.72 }
+.reply-buttons button:focus-visible, .declined summary:focus-visible { outline:3px solid #3475a5; outline-offset:3px }
+#reply-dialog {
+  width:min(440px,calc(100% - 28px)); padding:24px; color:var(--ink);
+  border:0; border-radius:18px; box-shadow:0 12px 70px #11253250; overflow-wrap:anywhere;
+}
+#reply-dialog::backdrop { background:#102635a6 }
+#reply-dialog h2 { font-size:22px; line-height:1.28; letter-spacing:-.03em }
+#reply-exam { margin-top:18px; font-size:17px; font-weight:700 }
+#reply-date { margin-top:3px; font-size:15px; color:var(--muted) }
+#reply-warning { margin:16px 0 20px; font-size:14px; color:var(--muted) }
+#reply-dialog .reply-buttons { justify-content:flex-end }
+.schedule .reply-notice { margin-top:16px; padding:13px 15px; border-radius:12px; font-weight:630; color:#14543e; background:#def4e9; scroll-margin-block:14px }
+.schedule .reply-notice.warning { color:#744a0c; background:#fff0cd }
+.declined { margin-top:18px; color:var(--muted); font-size:15px }
+.declined summary { cursor:pointer; padding-block:8px; color:var(--ink); font-weight:650 }
+.declined p { margin:5px 0; overflow-wrap:anywhere }
 .schedule .info { margin-top:20px }
 .schedule .preview-note { margin-top:18px; font-size:14px; color:var(--muted) }
 .preview-note a { color:var(--ink); font-weight:650 }
@@ -116,6 +145,10 @@
   .dates time, .unknown { display:flex; align-items:baseline; gap:5px; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); padding:0 0 10px; font-weight:680; color:var(--ink); font-size:17px; letter-spacing:-.025em }
   .exam h3 { font-size:18px }
   .state { font-size:13px }
+  .reply-box { justify-items:stretch }
+  .reply-box .state { justify-self:start }
+  .reply-box .reply-buttons button { flex:1; padding-inline:8px }
+  #reply-dialog { padding:18px }
 }
 @media (max-width:360px) {
   #print .icon { display:none }
@@ -124,7 +157,7 @@
 @media print {
   .schedule { background:white }
   .schedule .wrap { padding:0; max-width:none }
-  .schedule #print, .schedule aside, .preview-note, .welcome::after { display:none }
+  .schedule #print, .schedule aside, .preview-note, .reply-buttons, .reply-notice, #reply-dialog, .welcome::after { display:none }
   .welcome { margin-top:10px; padding:0; background:white }
   .welcome, .welcome p, .welcome span { color:black }
   .dates li { break-inside:avoid; padding:14px }

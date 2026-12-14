@@ -468,8 +468,8 @@ def protect_all_routes():
     if path.startswith("/formateurs/") and "/upload" in path:
         return None
 
-    # Only the read-only schedule checks a personal link instead of admin login.
-    if request.endpoint == "jury_schedules.shared":
+    # These two endpoints check the juror's personal link. The directory stays private.
+    if request.endpoint in {"jury_schedules.shared", "jury_schedules.reply"}:
         return None
 
     # ✅ autoriser réponses jury (lien email)

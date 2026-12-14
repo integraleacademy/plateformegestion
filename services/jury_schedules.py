@@ -1,6 +1,7 @@
-"""Private, read-only exam schedules. Sharing never modifies a roster or invitation."""
+"""Personal exam schedules. Only an explicit, authenticated reply changes attendance."""
 from collections import Counter
 from contextlib import closing, contextmanager
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 import re
@@ -86,16 +87,18 @@ def exam_details(services, exam, day):
                 hours=" · ".join(f"{start} – {end}" for start, end in times), venue=venue)
 
 
-def schedules(services, data, today):
+def schedules(services, data, today, *, reply_index=None):
     """Join the directory and assignments in memory, including legacy session IDs."""
     people = list(data.get("jurys", []))
     ids = Counter(identifier(p) for p in people if identifier(p))
     addresses = Counter(address(p) for p in people if address(p))
+    session_ids = Counter(identifier(row) for row in data.get("sessions", []))
     result = {}
 
     def add(person):
         key = person_key(person)
-        result[key] = dict(key=key, name=full_name(person) or "Juré", email=person.get("email") or "", events=[])
+        result[key] = dict(key=key, name=full_name(person) or "Juré", email=person.get("email") or "",
+                           events=[], declined=[])
         return key
 
     for p in people:
@@ -135,6 +138,11 @@ def schedules(services, data, today):
             continue
         if any(training.get(k) for k in ("archived", "cancelled", "canceled", "deleted")):
             continue
+        # views() can migrate old AFC rosters. Looking up one reply must not
+        # change any other session in the snapshot that will be saved.
+        if services.is_afc_aps_ssiap_session(training):
+            training = dict(training, jurys=deepcopy(training.get("jurys") or []),
+                            afc_exam_jurys=deepcopy(training.get("afc_exam_jurys") or {}))
         for exam in jury_exams.views(services, training):
             day = services.session_input_date(exam.get("date_exam"))
             end = day or services.session_input_date(exam.get("date_fin"))
@@ -150,12 +158,30 @@ def schedules(services, data, today):
             details = exam_details(services, exam, day)
             for key, group in members.items():
                 if any(m.get("status") == "absent" for m in group):
+                    if day:
+                        result[key]["declined"].append(details)
                     continue
                 state = ("confirmed" if any(m.get("status") == "present" for m in group)
                          else "waiting" if any(m.get("notified_at") for m in group) else "planned")
-                result[key]["events"].append(dict(details, state=state, today=day == today))
+                event = dict(details, state=state, today=day == today)
+                result[key]["events"].append(event)
+                member = group[0]
+                jid = identifier(member)
+                if (not day or not exam.get("id") or session_ids[identifier(exam)] != 1
+                        or not jid or len(group) != 1
+                        or member.get("status") not in (None, "", "pending")
+                        or sum(identifier(m) == jid for m in exam["jurys"]) != 1):
+                    continue
+                # Bind each choice to exactly what the person saw. A changed
+                # time, venue, date or replacement assignment invalidates it.
+                target = (exam["id"], exam.get("jury_exam_key", ""), jid)
+                ref = jury_workflow.fingerprint([key, target, member.get("token"), details])
+                event["reply_ref"] = ref
+                if reply_index is not None:
+                    reply_index.setdefault((key, ref), []).append(target)
     for person in result.values():
         person["events"].sort(key=lambda e: (not e["day"], e["day"], e["hours"], e["label"]))
+        person["declined"].sort(key=lambda e: (e["day"], e["label"]))
     return result
 
 
@@ -217,24 +243,74 @@ def register(app, services):
         person = people[key]
         # Whitelist the public data. Never pass the underlying session, contact or reply URLs.
         return render_template("jury_schedule.html" if preview else "jury_dates.html",
-                               name=person["name"], events=person["events"], updated=now, preview=preview)
+                               name=person["name"], events=person["events"], declined=person["declined"],
+                               updated=now, preview=preview)
 
     @bp.get("/sessions/jurys/<key>/apercu")
     def preview(key):
         return view(key, preview=True)
+
+    def authorized_person(db):
+        token = request.headers.get("X-Jury-Planning", "")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", token):
+            abort(404)
+        row = db.execute("SELECT person FROM links WHERE token=?", (token,)).fetchone()
+        if not row:
+            abort(404)
+        return row[0]
 
     @bp.route("/planning-jury", methods=["GET", "POST"])
     def shared():
         # Keep the secret in the fragment, out of server access logs and link previews.
         if request.method != "POST":
             return render_template("jury_schedule.html", preview=False)
-        token = request.headers.get("X-Jury-Planning", "")
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", token):
-            abort(404)
         with links(services) as db:
-            row = db.execute("SELECT person FROM links WHERE token=?", (token,)).fetchone()
-        if not row:
-            abort(404)
-        return view(row[0])
+            key = authorized_person(db)
+        return view(key)
+
+    @bp.post("/planning-jury/reponse")
+    def reply():
+        with links(services) as db:
+            key = authorized_person(db)
+        if not request.content_length or request.content_length > 1024:
+            abort(400)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get("confirmed") is not True:
+            abort(400)
+        answer, ref = payload.get("answer"), payload.get("exam")
+        if answer not in ("present", "absent") or not isinstance(ref, str) or not re.fullmatch("[a-f0-9]{64}", ref):
+            abort(400)
+
+        def find_target(data):
+            index = {}
+            today = jury_workflow.utcnow().astimezone(jury_workflow.PARIS).date().isoformat()
+            schedules(services, data, today, reply_index=index)
+            matches = index.get((key, ref), [])
+            if len(matches) != 1:
+                abort(409)
+            return matches[0]
+
+        target = find_target(services.load_sessions())
+        sid, exam_key, jid = target
+
+        def resolve(data):
+            # Re-check the current roster on every version-conflict retry.
+            if find_target(data) != target:
+                abort(409)
+            exam = jury_workflow.reload_exam(services, data, sid, exam_key)
+            member = jury_workflow.assigned(exam, jid) if exam else None
+            if not member or jury_workflow.closed(services, exam, jury_workflow.utcnow()):
+                abort(409)
+            return exam, member
+
+        with jury_workflow.member_lock(services, sid, jid):
+            # Serialize revocation with the local write, never with the remote sync.
+            with links(services) as db:
+                db.execute("BEGIN IMMEDIATE")
+                if authorized_person(db) != key:
+                    abort(404)
+                exam, member, _ = jury_workflow.record_response(services, resolve, answer)
+            jury_workflow.sync_response(services, exam, member)
+        return view(key)
 
     app.register_blueprint(bp)

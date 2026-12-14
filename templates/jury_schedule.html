@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <title>Mon planning de jury · Intégrale Academy</title>
   <link rel="icon" href="{{ url_for('static', filename='img/logo-integrale.png') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/jury-schedules.css') }}">
-  <script defer src="{{ url_for('static', filename='js/jury-schedule.js') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/jury-schedules.css', v='reponses-1') }}">
+  <script defer src="{{ url_for('static', filename='js/jury-schedule.js', v='reponses-1') }}"></script>
 </head>
 <body class="schedule">
   <header class="topbar">
@@ -19,15 +19,27 @@
       </button>
     </div>
   </header>
-  <main class="wrap" id="planning" {% if not preview %}data-shared aria-live="polite"{% endif %}>
+  <main class="wrap" id="planning" {% if not preview %}data-shared data-reply-url="{{ url_for('jury_schedules.reply') }}" aria-live="polite"{% endif %}>
     {% if preview %}
-      <p class="preview-note">Aperçu réservé à l’équipe. Pour partager ce planning, utilisez « Copier le lien » dans <a href="{{ url_for('jury_schedules.directory') }}">Plannings des jurys</a>.</p>
+      <p class="preview-note">Aperçu réservé à l’équipe. Les boutons de réponse sont actifs uniquement sur le lien personnel du juré. Utilisez « Copier le lien » dans <a href="{{ url_for('jury_schedules.directory') }}">Plannings des jurys</a>.</p>
       {% include 'jury_dates.html' %}
     {% else %}
       <p class="info" id="loading">Chargement du planning…</p>
       <noscript>Activez JavaScript pour consulter votre planning personnel.</noscript>
     {% endif %}
   </main>
+  {% if not preview %}
+  <dialog id="reply-dialog" aria-labelledby="reply-title" aria-describedby="reply-exam reply-date reply-warning">
+    <h2 id="reply-title"></h2>
+    <p id="reply-exam"></p>
+    <p id="reply-date"></p>
+    <p id="reply-warning">Après validation, contactez Intégrale Academy si vous devez modifier votre réponse.</p>
+    <div class="reply-buttons">
+      <button type="button" id="cancel" autofocus>Annuler</button>
+      <button type="button" id="confirm">Confirmer</button>
+    </div>
+  </dialog>
+  {% endif %}
   <footer class="wrap">Intégrale Academy <span>·</span> Espace jury</footer>
 </body>
 </html>

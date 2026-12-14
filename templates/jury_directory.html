@@ -23,7 +23,7 @@
   <section class="hero">
     <span class="eyebrow">Examens</span>
     <h1>Plannings des jurys</h1>
-    <p>Copiez le lien personnel d’un juré pour lui transmettre ses prochaines dates. Le même lien reste à jour.</p>
+    <p>Copiez le lien personnel d’un juré pour qu’il consulte ses prochaines dates et indique sa disponibilité pour chaque examen.</p>
   </section>
   <div class="directory-tools">
     <label class="search">{{ icon('users') }}<input type="search" id="search" aria-label="Rechercher un juré" placeholder="Rechercher par nom ou e-mail" autocomplete="off"></label>
@@ -57,7 +57,7 @@
     {% endfor %}
     <p id="no-results" {% if people %}hidden{% endif %}>{{ 'Aucun juré ne correspond à la recherche.' if people else 'Ajoutez un membre du jury depuis la fiche d’une session pour retrouver son planning ici.' }}</p>
   </div>
-  <p class="privacy-note">{{ icon('shield') }}<span>Toute personne qui possède un lien peut consulter le planning correspondant sans se connecter. Transmettez-le uniquement au juré concerné.</span></p>
+  <p class="privacy-note">{{ icon('shield') }}<span>Toute personne qui possède ce lien peut consulter le planning et répondre au nom du juré sans se connecter. Transmettez-le uniquement au juré concerné.</span></p>
   <noscript>Activez JavaScript pour copier et désactiver les liens.</noscript>
 </main>
 <dialog id="revoke" aria-labelledby="revoke-title">

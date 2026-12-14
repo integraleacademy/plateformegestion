@@ -100,6 +100,25 @@ def assigned(training, jid):
     return next((j for j in training.get('jurys', []) if str(j.get('id')) == jid), None)
 
 
+def record_response(services, resolve, response):
+    """First answer wins across invitations and schedules. Caller holds member_lock."""
+    def record(data):
+        row, member = resolve(data)
+        already = member.get('status') in ('present', 'absent')
+        if not already:
+            member.update(status=response, responded_at=utcnow().isoformat())
+            if response == 'present':
+                member['jury_sync'] = {'status': 'pending'}
+        return row, member, already
+    return edit(services, record)
+
+
+def sync_response(services, row, member):
+    now = utcnow()
+    if needs_sync(services, row, member, now):
+        sync_member(services, row, member, now)
+
+
 def contact(services, data, training, jid):
     member = assigned(training, jid)
     if member is not None:
@@ -549,17 +568,8 @@ def register(app, services):
             return matches[0]
         if request.method == 'POST':
             with member_lock(services, sid, jid):
-                def record(data):
-                    row, member = resolve(data)
-                    already = member.get('status') in ('present', 'absent')
-                    if not already:
-                        member.update(status=response, responded_at=utcnow().isoformat())
-                        if response == 'present':
-                            member['jury_sync'] = {'status': 'pending'}
-                    return row, member, already
-                row, member, already = edit(services, record)
-                if needs_sync(services, row, member, utcnow()):
-                    sync_member(services, row, member, utcnow())
+                row, member, already = record_response(services, resolve, response)
+                sync_response(services, row, member)
         else:
             row, member = resolve(services.load_sessions())
             already = member.get('status') in ('present', 'absent')

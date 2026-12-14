@@ -24,18 +24,32 @@
       {% if event.hours %}<p>{{ icon('clock') }}<span>{{ event.hours }}</span></p>{% endif %}
       {% if event.venue %}<p>{{ icon('pin') }}<span>{{ event.venue }}</span></p>{% endif %}
     </div>
-    {% if event.state == 'confirmed' %}<span class="state confirmed">{{ icon('check') }} Présence confirmée</span>
-    {% elif event.state == 'waiting' %}<span class="state waiting">{{ icon('clock') }} Réponse attendue</span>
-    {% else %}<span class="state planned">{{ icon('calendar') }} Prévisionnel</span>{% endif %}
+    <div class="reply-box">
+      {% if event.state == 'confirmed' %}<span class="state confirmed">{{ icon('check') }} Présence confirmée</span>
+      {% elif event.state == 'waiting' %}<span class="state waiting">{{ icon('clock') }} Réponse attendue</span>
+      {% else %}<span class="state planned">{{ icon('calendar') }} Prévisionnel</span>{% endif %}
+      {% if event.reply_ref %}
+      <div class="reply-buttons" role="group" aria-label="Ma réponse pour {{ event.label }} du {{ event.day|datefr }}"{% if not preview %} data-exam="{{ event.reply_ref }}"{% endif %}>
+        <button type="button" data-answer="present"{% if preview %} disabled{% endif %}>{{ icon('check') }} Présent</button>
+        <button type="button" data-answer="absent"{% if preview %} disabled{% endif %}>{{ icon('close') }} Absent</button>
+      </div>
+      {% endif %}
+    </div>
   </li>
 {% endfor %}
 </ol>
 {% else %}
 <p class="info">Aucun examen n’est prévu pour vous pour le moment. Vos prochaines dates apparaîtront ici.</p>
 {% endif %}
+{% if declined %}
+<details class="declined">
+  <summary>Mes indisponibilités ({{ declined|length }})</summary>
+  {% for item in declined %}
+  <p><strong>{{ item.day|datefr }} · {{ item.label }}{% if item.afc %} · AFC France Travail{% endif %}</strong> — Absence signalée</p>
+  {% endfor %}
+</details>
+{% endif %}
 <aside>
-  {% if events|selectattr('state','equalto','waiting')|list %}
-  <p>Pour confirmer votre présence ou signaler une indisponibilité, utilisez le lien reçu dans votre invitation.</p>
-  {% endif %}
+  {% if declined or events|selectattr('state','equalto','confirmed')|list %}<p>Pour modifier une réponse validée, contactez Intégrale Academy.</p>{% endif %}
   <p>{{ icon('shield') }}<span>Ce lien est personnel. Conservez-le pour retrouver votre planning à jour et ne le transmettez pas.</span></p>
 </aside>

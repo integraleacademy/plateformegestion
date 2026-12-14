@@ -19,7 +19,15 @@
 <td class="action" style="padding:0 10px 8px 0"><a href="{{ yes_url }}" style="display:inline-block;padding:11px 16px;border:1px solid #1d5747;border-radius:7px;background:#1d5747;color:white;font:bold 15px/20px Arial,sans-serif;text-decoration:none">Je serai présent(e)</a></td>
 <td class="action" style="padding:0 0 8px"><a href="{{ no_url }}" style="display:inline-block;padding:11px 16px;border:1px solid #9ba9ae;border-radius:7px;color:#243642;font:bold 15px/20px Arial,sans-serif;text-decoration:none">Je suis indisponible</a></td>
 </tr></table>
-<p style="margin:8px 0 0;color:#51616c;font:14px/21px Arial,sans-serif">Le lien ouvre une page où vous pourrez valider votre réponse.</p>
+<p style="margin:5px 0 0;color:#51616c;font:14px/21px Arial,sans-serif">Vous pourrez confirmer votre choix sur la page qui s’ouvre.</p>
+</td></tr>
+<tr><td class="inset" align="left" style="padding:8px 34px 10px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f0f4f6" style="background-color:#f0f4f6;border-radius:10px">
+<tr><td style="padding:18px 20px;color:#25333d;font:15px/22px Arial,sans-serif">
+<p style="margin:0 0 12px">Retrouvez les dates, horaires et lieux de vos prochains examens et indiquez votre disponibilité pour chacun.</p>
+<a {% if planning_url %}href="{{ planning_url }}"{% else %}aria-disabled="true"{% endif %} style="display:inline-block;padding:12px 16px;border-radius:7px;background-color:#172e40;color:#ffffff;font:bold 15px/20px Arial,sans-serif;text-decoration:none">Voir mon planning de jury</a>
+<p style="margin:10px 0 0;color:#51616c;font:13px/19px Arial,sans-serif">Ce lien est personnel. Conservez-le et ne le partagez pas.</p>
+</td></tr></table>
 </td></tr>
 <tr><td class="inset" align="left" style="padding:12px 34px 24px;color:#25333d;font:16px/24px Arial,sans-serif">Merci pour votre retour,<br><strong>Clément VAILLANT</strong><br>Directeur général · Intégrale Academy</td></tr>
 <tr><td class="inset" align="left" bgcolor="#111c28" style="padding:15px 34px;background-color:#111c28;border-top:3px solid #d4a443;color:#e6ebee;font:13px/20px Arial,sans-serif">Intégrale Academy · Service des examens<br><a href="tel:+33422470768" style="color:#f2c46b;text-decoration:none">04 22 47 07 68</a></td></tr>

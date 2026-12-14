@@ -8,7 +8,7 @@ import re
 import secrets
 import sqlite3
 
-from flask import Blueprint, abort, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request
 
 from services import jury_exams, jury_workflow
 from services.session_storage import SessionStorageError
@@ -29,6 +29,17 @@ def links(services):
     with closing(sqlite3.connect(path, timeout=5)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS links (person TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL)")
         yield db
+
+
+def personal_link(services, key):
+    """Share the same revocable token across the directory and all mailings."""
+    with links(services) as db:
+        db.execute("INSERT INTO links VALUES (?, ?) ON CONFLICT(person) DO NOTHING",
+                   (key, secrets.token_urlsafe(32)))
+        token, = db.execute("SELECT token FROM links WHERE person=?", (key,)).fetchone()
+    # The reminder worker has an application context but no HTTP request.
+    path = current_app.url_map.bind("localhost").build("jury_schedules.shared", {})
+    return path + "#" + token, jury_workflow.fingerprint(token)
 
 
 def address(person):
@@ -87,13 +98,13 @@ def exam_details(services, exam, day):
                 hours=" · ".join(f"{start} – {end}" for start, end in times), venue=venue)
 
 
-def schedules(services, data, today, *, reply_index=None):
+def _schedule_rosters(services, data, today):
     """Join the directory and assignments in memory, including legacy session IDs."""
     people = list(data.get("jurys", []))
     ids = Counter(identifier(p) for p in people if identifier(p))
     addresses = Counter(address(p) for p in people if address(p))
-    session_ids = Counter(identifier(row) for row in data.get("sessions", []))
     result = {}
+    rosters = []
 
     def add(person):
         key = person_key(person)
@@ -153,32 +164,57 @@ def schedules(services, data, today, *, reply_index=None):
                 key = resolve(member)
                 if key in result:
                     members.setdefault(key, []).append(member)
-            if not members:
+            if members:
+                rosters.append((exam, day, members))
+    return result, rosters
+
+
+def mail_recipient(services, data, exam, member, now):
+    """Only share the planning that includes this exact assignment and email address."""
+    today = now.astimezone(jury_workflow.PARIS).date().isoformat()
+    people, rosters = _schedule_rosters(services, data, today)
+    email = address(member)
+    recipients = [key for key, person in people.items() if email and address(person) == email]
+    if len(recipients) != 1:
+        return None
+    key, = recipients
+    target = (exam["id"], exam.get("jury_exam_key", ""))
+    matches = [person for row, _, members in rosters
+               if (row.get("id"), row.get("jury_exam_key", "")) == target
+               for person in members.get(key, []) if identifier(person) == identifier(member)]
+    if len(matches) == 1 and address(matches[0]) == email:
+        return key
+    return None
+
+
+def schedules(services, data, today, *, reply_index=None):
+    result, rosters = _schedule_rosters(services, data, today)
+    session_ids = Counter(identifier(row) for row in data.get("sessions", []))
+    for exam, day, members in rosters:
+        details = exam_details(services, exam, day)
+        for key, group in members.items():
+            if any(m.get("status") == "absent" for m in group):
+                if day:
+                    result[key]["declined"].append(details)
                 continue
-            details = exam_details(services, exam, day)
-            for key, group in members.items():
-                if any(m.get("status") == "absent" for m in group):
-                    if day:
-                        result[key]["declined"].append(details)
-                    continue
-                state = ("confirmed" if any(m.get("status") == "present" for m in group)
-                         else "waiting" if any(m.get("notified_at") for m in group) else "planned")
-                event = dict(details, state=state, today=day == today)
-                result[key]["events"].append(event)
-                member = group[0]
-                jid = identifier(member)
-                if (not day or not exam.get("id") or session_ids[identifier(exam)] != 1
-                        or not jid or len(group) != 1
-                        or member.get("status") not in (None, "", "pending")
-                        or sum(identifier(m) == jid for m in exam["jurys"]) != 1):
-                    continue
-                # Bind each choice to exactly what the person saw. A changed
-                # time, venue, date or replacement assignment invalidates it.
-                target = (exam["id"], exam.get("jury_exam_key", ""), jid)
-                ref = jury_workflow.fingerprint([key, target, member.get("token"), details])
-                event["reply_ref"] = ref
-                if reply_index is not None:
-                    reply_index.setdefault((key, ref), []).append(target)
+            state = ("confirmed" if any(m.get("status") == "present" for m in group)
+                     else "waiting" if any(m.get("notified_at") for m in group) else "planned")
+            event = dict(details, state=state, today=day == today)
+            result[key]["events"].append(event)
+            member = group[0]
+            jid = identifier(member)
+            if (not day or not exam.get("id") or session_ids[identifier(exam)] != 1
+                    or not jid or len(group) != 1
+                    or member.get("status") not in (None, "", "pending")
+                    or sum(identifier(m) == jid for m in exam["jurys"]) != 1):
+                continue
+            # Bind each choice to exactly what the person saw. A changed
+            # time, venue, date or replacement assignment invalidates it.
+            target = (exam["id"], exam.get("jury_exam_key", ""), jid)
+            ref = jury_workflow.fingerprint([key, target, member.get("token"), details])
+            event["reply_ref"] = ref
+            if reply_index is not None:
+                reply_index.setdefault((key, ref), []).append(target)
     for person in result.values():
         person["events"].sort(key=lambda e: (not e["day"], e["day"], e["hours"], e["label"]))
         person["declined"].sort(key=lambda e: (e["day"], e["label"]))
@@ -223,18 +259,17 @@ def register(app, services):
             abort(400)
         if key not in current()[0]:
             abort(404)
+        if action == "copy":
+            path, version = personal_link(services, key)
+            return jsonify(path=path, version=version)
         with links(services) as db:
-            if action == "copy":
-                db.execute("INSERT OR IGNORE INTO links VALUES (?, ?)", (key, secrets.token_urlsafe(32)))
             row = db.execute("SELECT token FROM links WHERE person=?", (key,)).fetchone()
-            if action == "revoke":
-                if not row or request.form.get("version") != jury_workflow.fingerprint(row[0]):
-                    abort(409)
-                deleted = db.execute("DELETE FROM links WHERE person=? AND token=?", (key, row[0]))
-                if not deleted.rowcount:
-                    abort(409)
-                return jsonify(revoked=True)
-        return jsonify(path=url_for(".shared", _anchor=row[0]), version=jury_workflow.fingerprint(row[0]))
+            if not row or request.form.get("version") != jury_workflow.fingerprint(row[0]):
+                abort(409)
+            deleted = db.execute("DELETE FROM links WHERE person=? AND token=?", (key, row[0]))
+            if not deleted.rowcount:
+                abort(409)
+            return jsonify(revoked=True)
 
     def view(key, preview=False):
         people, now = current()

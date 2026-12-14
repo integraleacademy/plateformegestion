@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from urllib.parse import urlencode
@@ -172,8 +173,12 @@ def closed(services, training, now):
                 or (last_day and last_day.date() < now.astimezone(PARIS).date()))
 
 
+def public_base():
+    return (os.environ.get('RENDER_EXTERNAL_URL') or 'https://plateformegestion.onrender.com').rstrip('/')
+
+
 def response_urls(training, member):
-    base = (os.environ.get('RENDER_EXTERNAL_URL') or 'https://plateformegestion.onrender.com').rstrip('/')
+    base = public_base()
     adapter = current_app.url_map.bind('localhost')
     args = {'token': member['token']}
     if training.get('jury_exam_key'):
@@ -182,7 +187,8 @@ def response_urls(training, member):
             + '?' + urlencode(args) for choice in ('present', 'absent')]
 
 
-def message(services, training, member, stage, links):
+def message(services, training, member, stage, *, planning_url=None):
+    links = response_urls(training, member)
     selector = exam_selector(services, training)
     label = selector['level'] or training.get('display_name') or services.formation_label(training.get('formation')) or 'Examen'
     if selector['afc'] and selector['level']:
@@ -196,7 +202,7 @@ def message(services, training, member, stage, links):
              '24h': 'Avez-vous eu le temps de vérifier votre disponibilité pour cet examen ?',
              '48h': 'Nous finalisons la composition du jury. Pouvez-vous nous indiquer si vous serez disponible ?'}[stage]
     html = current_app.jinja_env.get_template('emails/jury_invitation.html').render(title=title, subject=subject, label=label,
-                           date=date, intro=intro, member=member, yes_url=links[0], no_url=links[1])
+                           date=date, intro=intro, member=member, yes_url=links[0], no_url=links[1], planning_url=planning_url)
     sms = (f"Intégrale Academy — {title}\n{label} · {date}\n"
            f"Disponible : {links[0]}\nIndisponible : {links[1]}")
     return {'title': title, 'subject': subject, 'html': html, 'sms': sms}
@@ -214,8 +220,7 @@ def draft(services, data, training, jid, channels, token):
     existing = assigned(training, jid)
     member = {**person, 'id': jid, 'token': (existing or {}).get('token') or token}
     usable = available_channels(services, member, channels)
-    links = response_urls(training, member)
-    messages = [message(services, training, member, stage, links) for stage in STAGES]
+    messages = [message(services, training, member, stage) for stage in STAGES]
     digest = fingerprint([jid, member.get('prenom'), member.get('nom'), member.get('email'), member.get('telephone'), member.get('notified_at'),
                           member.get('deliveries', {}).get('invitation'), usable, messages])
     return {'jid': jid, 'member': member, 'channels': usable, 'messages': messages, 'digest': digest}
@@ -251,7 +256,7 @@ def due_reminders(services, training, member, now):
     return result
 
 
-def deliver(services, sid, member, stage, channel, content, attempt_id, now, exam_key=''):
+def deliver(services, sid, member, stage, channel, attempt_id, now, exam_key=''):
     jid = member['id']
     def reserve(data):
         training = reload_exam(services, data, sid, exam_key)
@@ -259,7 +264,8 @@ def deliver(services, sid, member, stage, channel, content, attempt_id, now, exa
             return False
         current = assigned(training, jid)
         fresh = current if current is not None else contact(services, data, training, jid)
-        if not fresh or any(fresh.get(k) != member.get(k) for k in ('prenom', 'nom', 'name_version')):
+        contact_field = 'email' if channel == 'email' else 'telephone'
+        if not fresh or any(fresh.get(k) != member.get(k) for k in ('prenom', 'nom', 'name_version', contact_field)):
             return False
         if current is None:
             if stage != 'invitation':
@@ -269,7 +275,7 @@ def deliver(services, sid, member, stage, channel, content, attempt_id, now, exa
                 current['name_version'] = member['name_version']
             current['status'] = 'pending'
             training.setdefault('jurys', []).append(current)
-        if current.get('status') in ('present', 'absent'):
+        if current.get('status') in ('present', 'absent') or (current.get('token') and current['token'] != member['token']):
             return False
         current['token'] = current.get('token') or member['token']
         records = current.setdefault('deliveries', {}).setdefault(stage, {})
@@ -277,15 +283,29 @@ def deliver(services, sid, member, stage, channel, content, attempt_id, now, exa
         if prior.get('request_id') == attempt_id or (stage != 'invitation' and prior.get('status') in ('sending', 'sent', 'unknown')):
             return False
         records[channel] = {'status': 'sending', 'at': now.isoformat(), 'request_id': attempt_id}
-        return True
-    if not edit(services, reserve):
+        key = services.jury_schedules.mail_recipient(services, data, training, current, now) if channel == 'email' else None
+        return training, key
+    reservation = edit(services, reserve)
+    if not reservation:
         return 'déjà traité'
+    training, key = reservation
     try:
         if channel == 'email':
-            ok, error = services.send_email(member['email'], content['subject'], content['html'])
+            if not key:
+                ok, error = False, 'en attente de vérification. Vérifiez l’adresse et la fiche du juré avant de partager son planning.'
+            else:
+                # Issue or reuse the private link only for an actual, reserved email.
+                # Never store it in the preview ticket, session history or SMS.
+                path, _ = services.jury_schedules.personal_link(services, key)
+                content = message(services, training, member, stage, planning_url=public_base() + path)
+                ok, error = services.send_email(member['email'], content['subject'], content['html'])
         else:
+            content = message(services, training, member, stage)
             ok, error = services.deliver_jury_sms(member['telephone'], content['sms'])
         status = 'sent' if ok else ('unknown' if uncertain(error) else 'failed')
+    except sqlite3.Error:
+        LOG.error('JURY_PLANNING_LINK_UNAVAILABLE stage=%s', stage)
+        status, error = 'failed', 'en échec. Le lien du planning est momentanément indisponible.'
     except Exception:
         LOG.exception('JURY_DELIVERY_UNCONFIRMED stage=%s channel=%s', stage, channel)
         status, error = 'unknown', 'réception par le prestataire à vérifier'
@@ -405,9 +425,8 @@ def scan(services, now=None):
             for stage, channels in due_reminders(services, row, member, now).items():
                 # Old invitations carry the token originally sent to the recipient.
                 member = {**member, 'id': jid, 'token': member.get('token') or secrets.token_urlsafe(24)}
-                content = message(services, row, member, stage, response_urls(row, member))
                 for channel in channels:
-                    deliver(services, sid, member, stage, channel, content, secrets.token_hex(12), now, exam_key)
+                    deliver(services, sid, member, stage, channel, secrets.token_hex(12), now, exam_key)
 
 
 def scan_once(app, services):
@@ -520,7 +539,8 @@ def register(app, services):
             return back(sid)
         token = serializer().dumps({'sid': sid, 'exam': exam_key, 'channels': channels,
                                     'members': signed, 'id': secrets.token_hex(12)})
-        return render_template('jury_preview.html', training=training, previews=previews, ticket=token), 200, {'Cache-Control': 'no-store'}
+        return render_template('jury_preview.html', training=training, previews=previews, ticket=token,
+                               has_email=any('email' in item['channels'] for item in previews)), 200, {'Cache-Control': 'no-store'}
 
     @app.post('/sessions/<sid>/jury/notify')
     def notify_jury(sid):
@@ -542,7 +562,7 @@ def register(app, services):
                     results.append('Sélection déjà traitée ou modifiée. Actualisez l’aperçu.')
                     continue
                 member = item['member']
-                outcomes = [CHANNELS[ch] + ' ' + deliver(services, sid, member, 'invitation', ch, item['messages'][0],
+                outcomes = [CHANNELS[ch] + ' ' + deliver(services, sid, member, 'invitation', ch,
                                                          selection['id'], utcnow(), exam_key) for ch in item['channels']]
                 results.append(f"{member.get('prenom', '')} {member.get('nom', '')} · " + ' / '.join(outcomes))
         flash(' | '.join(results), 'success' if any(' envoyé' in r for r in results) else 'error')

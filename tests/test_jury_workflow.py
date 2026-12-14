@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import sqlite3
 from unittest.mock import Mock
 
 import pytest
@@ -62,6 +63,132 @@ def snapshot():
 def scan(now):
     with app.app.app_context():
         flow.scan(app, now)
+
+
+def planning_token(html):
+    tokens = re.findall(r'href="https://plateformegestion\.example\.test/planning-jury#([\w-]{43})"', html)
+    assert len(tokens) == 1
+    assert 'Voir mon planning de jury' in html
+    return tokens[0]
+
+
+def directory_link(client, person=CONTACT, **fields):
+    csrf = re.search(r'data-csrf="([^"]+)"', client.get('/sessions/jurys').get_data(as_text=True))[1]
+    key = app.jury_schedules.person_key(person)
+    response = client.post(f'/sessions/jurys/{key}/lien', data={'csrf': csrf, 'action': 'copy', **fields})
+    assert response.status_code == 200
+    return response.json
+
+
+def planning(token):
+    return app.app.test_client().post('/planning-jury', headers={'X-Jury-Planning': token})
+
+
+def test_email_invitation_and_followups_share_the_directory_link(case):
+    client, email, sms, api = case
+    html, ticket = preview(client)
+    assert unescape(html).count('Voir mon planning de jury') == 3
+    assert '/planning-jury#' not in html and not (Path(app.DATA_DIR) / 'jury_links.sqlite3').exists()
+    client.post(ROOT + '/notify', data={'preview': ticket})
+    token = planning_token(email.call_args.args[2])
+    assert directory_link(client)['path'] == '/planning-jury#' + token
+    assert token not in preview(client)[0] and token not in Path(app.SESSIONS_FILE).read_text()
+    for hours in (24, 48):
+        scan(NOW + timedelta(hours=hours))
+    assert [planning_token(call.args[2]) for call in email.call_args_list] == [token] * 3
+    assert all('/planning-jury' not in call.args[1] for call in sms.call_args_list)
+    invitation_token = snapshot()['jurys'][0]['token']
+    assert token != invitation_token
+    for call in email.call_args_list:
+        for answer in ('present', 'absent'):
+            assert f'/jury-response/S/j1/{answer}?token={invitation_token}' in call.args[2]
+    page = planning(token)
+    assert page.status_code == 200 and snapshot()['jurys'][0]['status'] == 'pending'
+    ref = re.search(r'data-exam="([a-f0-9]{64})"', page.get_data(as_text=True))[1]
+    reply = app.app.test_client().post('/planning-jury/reponse', headers={'X-Jury-Planning': token},
+                                       json={'answer': 'present', 'confirmed': True, 'exam': ref})
+    assert reply.status_code == 200 and snapshot()['jurys'][0]['status'] == 'present'
+    api.assert_called_once()
+
+
+def test_group_invitation_has_separate_links_and_reuses_an_existing_copy(case):
+    client, email, sms, _ = case
+    other = dict(CONTACT, id='j2', prenom='Maxime', email='maxime@example.test')
+    data = app.load_sessions()
+    data['jurys'].append(other)
+    data['sessions'].append(dict(snapshot(), id='other', date_exam='2027-06-11', jurys=[other]))
+    app.save_sessions(data)
+    existing = directory_link(client)['path']
+    response = client.post(ROOT + '/preview', data={'jury_ids': ['j1', 'j2'], 'channels': ['email']})
+    ticket = unescape(re.search(r'name="preview" value="([^"]+)"', response.get_data(as_text=True))[1])
+    client.post(ROOT + '/notify', data={'preview': ticket})
+    assert email.call_count == 2 and not sms.called
+    recipients = {call.args[0]: planning_token(call.args[2]) for call in email.call_args_list}
+    first, second = recipients[CONTACT['email']], recipients[other['email']]
+    assert first != second and existing == '/planning-jury#' + first
+    assert directory_link(client, other)['path'] == '/planning-jury#' + second
+    first_html, second_html = (planning(t).get_data(as_text=True) for t in (first, second))
+    assert 'Camille' in first_html and 'Maxime' not in first_html and '2027-06-11' not in first_html
+    assert 'Maxime' in second_html and 'Camille' not in second_html and '2027-06-11' in second_html
+    assert '2027-06-04' in first_html and '2027-06-04' in second_html
+
+
+def test_preview_does_not_restore_revoked_links_and_new_mail_replaces_them(case):
+    client, email, _, _ = case
+    original = directory_link(client)
+    _, ticket = preview(client, ('email',))
+    directory_link(client, action='revoke', version=original['version'])
+    old_token = original['path'].split('#')[1]
+    client.post(ROOT + '/notify', data={'preview': ticket})
+    new_token = planning_token(email.call_args.args[2])
+    assert new_token != old_token and planning(old_token).status_code == 404
+    assert planning(new_token).status_code == 200
+    new = directory_link(client)
+    directory_link(client, action='revoke', version=new['version'])
+    scan(NOW + timedelta(hours=24))
+    latest = planning_token(email.call_args.args[2])
+    assert latest not in (old_token, new_token)
+    assert planning(new_token).status_code == 404 and planning(latest).status_code == 200
+
+
+def test_existing_invitation_with_legacy_id_receives_current_link_in_reminder(case):
+    client, email, _, _ = case
+    original = directory_link(client)
+    data = app.load_sessions()
+    data['sessions'][0]['jurys'] = [dict(CONTACT, id='legacy', email=' JURY@EXAMPLE.TEST ',
+        token='old-response', status='pending', notified_at=NOW.isoformat(), invited_channels=['email'])]
+    app.save_sessions(data)
+    scan(NOW + timedelta(hours=24))
+    token = planning_token(email.call_args.args[2])
+    assert original['path'] == '/planning-jury#' + token
+    assert '2027-06-04' in planning(token).get_data(as_text=True)
+    assert '/jury-response/S/legacy/present?token=old-response' in email.call_args.args[2]
+
+
+@pytest.mark.parametrize('problem', ['duplicate', 'changed', 'unavailable'])
+def test_never_mail_a_broken_or_wrong_planning(case, monkeypatch, problem):
+    client, email, sms, _ = case
+    data = app.load_sessions()
+    if problem == 'duplicate':
+        data['jurys'].append(dict(CONTACT, id='j2', prenom='Maxime'))
+    elif problem == 'changed':
+        data['sessions'][0]['jurys'] = [dict(CONTACT, email='former@example.test', status='pending')]
+    else:
+        monkeypatch.setattr(app.jury_schedules, 'personal_link', Mock(side_effect=sqlite3.OperationalError()))
+    app.save_sessions(data)
+    invite(client, ('email',))
+    email.assert_not_called()
+    sms.assert_not_called()
+    member, = snapshot()['jurys']
+    assert not member.get('notified_at') and member['deliveries']['invitation']['email']['status'] == 'failed'
+
+
+def test_sms_only_does_not_create_or_expose_a_personal_planning_link(case):
+    client, email, sms, _ = case
+    invite(client, ('sms',))
+    scan(NOW + timedelta(hours=24))
+    assert not email.called and sms.call_count == 2
+    assert not (Path(app.DATA_DIR) / 'jury_links.sqlite3').exists()
 
 
 def test_preview_uses_actual_prepared_content_no_delivery_and_replay_is_harmless(case):
@@ -357,6 +484,10 @@ def test_two_afc_invitations_answers_and_reminders_are_independent(afc):
         assert 'examen=' + key in sms.call_args.args[1]
     assert email.call_count == sms.call_count == 2
     scopes = snapshot()['afc_exam_jurys']
+    plans = [planning_token(call.args[2]) for call in email.call_args_list]
+    assert plans[0] == plans[1]
+    schedule = planning(plans[0]).get_data(as_text=True)
+    assert '2027-04-02' in schedule and '2027-04-20' in schedule
     token_aps, token_ssiap = (scopes[k][0]['token'] for k in ('aps', 'ssiap1'))
     assert token_aps != token_ssiap
     route = '/jury-response/S/j1/present'

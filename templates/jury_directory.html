@@ -7,7 +7,7 @@
   <link rel="icon" href="{{ url_for('static', filename='img/favicongsessions.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/jury-schedules.css') }}">
-  <script defer src="{{ url_for('static', filename='js/jury-directory.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/jury-directory.js', v='planning') }}"></script>
 </head>
 <body class="directory">
 {% macro icon(id) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='img/sessions-icons.svg', v='jury') }}#{{ id }}"></use></svg>{% endmacro %}
@@ -23,7 +23,7 @@
   <section class="hero">
     <span class="eyebrow">Examens</span>
     <h1>Plannings des jurys</h1>
-    <p>Copiez le lien personnel d’un juré pour qu’il consulte ses prochaines dates et indique sa disponibilité pour chaque examen.</p>
+    <p>Chaque juré reçoit son lien personnel dans les e-mails d’invitation et de relance. Vous pouvez aussi le copier ici pour lui transmettre son planning.</p>
   </section>
   <div class="directory-tools">
     <label class="search">{{ icon('users') }}<input type="search" id="search" aria-label="Rechercher un juré" placeholder="Rechercher par nom ou e-mail" autocomplete="off"></label>
@@ -63,7 +63,7 @@
 <dialog id="revoke" aria-labelledby="revoke-title">
   <form method="dialog" class="dialog-form">
     <header><h2 id="revoke-title">Désactiver le lien de <span></span> ?</h2></header>
-    <p>Le lien actuel cessera de fonctionner. Les invitations et les réponses seront conservées. Vous pourrez ensuite copier un nouveau lien.</p>
+    <p>Le lien actuel cessera de fonctionner. Les invitations et les réponses seront conservées. Un nouveau lien sera créé à la prochaine copie ou au prochain e-mail d’invitation ou de relance.</p>
     <footer><button class="secondary" value="cancel" autofocus>Annuler</button><button class="primary danger" value="confirm">Désactiver</button></footer>
   </form>
 </dialog>

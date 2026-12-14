@@ -48,7 +48,7 @@ async function change(row, action) {
     const pending = updateLink(row, action);
     if (action === 'revoke') {
       await pending;
-      feedback.textContent = 'Lien désactivé. La prochaine copie créera un nouveau lien.';
+      feedback.textContent = 'Lien désactivé. Un nouveau lien sera créé à la prochaine copie ou au prochain e-mail.';
       return;
     }
     try {

@@ -1,10 +1,10 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aperçu des invitations · Intégrale Academy</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/jury-preview.css') }}"></head>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/jury-preview.css', v='planning') }}"></head>
 <body><main>
 <a class="back" href="{{ url_for('session_detail', sid=training.id, _anchor='jury-section') }}">← Retour au jury</a>
 <header><p class="course">{{ training.display_name or training.formation|formation_label }}{% if training.jury_exam_label %} · Examen {{ training.jury_exam_label }} · {{ training.date_exam|datefr }}{% endif %}</p><h1>Aperçu avant envoi</h1>
-<p>Vérifiez les destinataires et les messages. Chaque juré pourra confirmer sa disponibilité depuis son lien personnel.</p></header>
+<p>Vérifiez les destinataires et les messages.{% if has_email %} Les boutons sont désactivés dans l’aperçu. Chaque e-mail inclura le lien personnel du juré vers son planning.{% endif %}</p></header>
 {% macro content(item, msg) %}
 {% if 'email' in item.channels %}
 <h3>E-mail <small>{{ item.member.email }}</small></h3><p class="subject"><b>Objet</b> {{ msg.subject }}</p>

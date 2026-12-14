@@ -178,14 +178,20 @@ def _ref(value):
     return value
 
 
-def _report(state, rows, payload, now, mode="auto"):
+def _report(state, rows, payload, now, mode="auto", ref=""):
     _require(isinstance(payload, dict) and set(payload) <= {"jour", "bilan", "fiches", "isoles", "motif"})
     day, result = _day(payload["jour"]), payload["bilan"]
     first = result == "initial"
     today = now.date().isoformat()
     _require(result in RESULTS and first == (not state), "Relevé initial déjà enregistré ou manquant.")
     _require(day <= today if first else day == today, "Vérifiez le jour du contrôle à Paris.")
-    _require(first or day > cnaps_runs.last_day(state), "Ce jour est déjà enregistré.")
+    if not first:
+        _require(day >= cnaps_runs.last_day(state), "Ce relevé est antérieur au dernier passage.")
+        if mode == "manual":
+            _require(bool(ref), "Référence de demande manuelle manquante.")
+        else:
+            _require(mode == "auto" and day > (state.get("auto") or "")[:10],
+                     "Le passage automatique est déjà enregistré.")
     stamp = day if first else now.isoformat(timespec="minutes")
     records = state.setdefault("records", {})
     isolated = state.setdefault("isolated", [])
@@ -239,7 +245,7 @@ def _report(state, rows, payload, now, mode="auto"):
     if sent:
         state["sent"] = stamp
     log = dict(at=stamp, result=result, title=RESULTS[result], detail=ISSUES.get(issue),
-               checked=checked, sent=sent, mode="initial" if first else mode)
+               checked=checked, sent=sent, mode="initial" if first else mode, request_ref=ref)
     state["log"] = [log] + state.get("log", [])[:6]
     return state
 
@@ -253,8 +259,8 @@ def _save(services, revision, payload, claim):
         if not hmac.compare_digest(_revision(version, rows), revision):
             abort(409, "Le planning ou le suivi a changé. Rechargez la page.")
         now = _now()
-        mode = cnaps_runs.finish(db, now, claim) if version else "initial"
-        updated = _report(state, rows, payload, now, mode)
+        mode, ref = cnaps_runs.finish(db, now, claim) if version else ("initial", "")
+        updated = _report(state, rows, payload, now, mode, ref)
         db.execute("INSERT INTO reports(snapshot) VALUES (?)", (json.dumps(updated, ensure_ascii=False),))
 
 

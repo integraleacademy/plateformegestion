@@ -50,11 +50,11 @@ class TrackingTests(unittest.TestCase):
     def summary(self):
         return tracking._summary(self.source(), self.read()[1], self.now.date().isoformat())
 
-    def run_action(self, action, day=2, ref="", csrf="token"):
+    def run_action(self, action, day=2, ref="", csrf="token", key="a"*32):
         self.now = self.now.replace(day=day)
         with patch.object(tracking, "_now", return_value=self.now):
             return self.client.post("/sessions/cnaps/passage", data=dict(
-                action=action, ref=ref, csrf=csrf, day=self.now.date().isoformat()))
+                action=action, ref=ref, csrf=csrf, request_key=key, day=self.now.date().isoformat()))
 
     def job(self):
         return cnaps_runs.status(tracking._path(self.services), self.read()[1], self.now, True)
@@ -152,10 +152,8 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(self.send("suivi", 2, fiches=[["demo", "F", "lu", "999", "2031-02-01"]]), 400)
         self.assertEqual(self.read()[0], 1)
 
-    def test_manual_single_signal_claim_and_scheduled_exclusion(self):
+    def test_manual_single_signal_per_click_and_exclusive_claim(self):
         self.send()
-        self.run_action("manual", 1)
-        self.services.send_email.assert_not_called()
         self.assertEqual(self.run_action("manual", csrf="incorrect").status_code, 403)
         for _ in range(2):
             self.assertEqual(self.run_action("manual").status_code, 303)
@@ -169,13 +167,68 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(self.run_action("claim", ref=ref).status_code, 409)
         self.assertEqual(self.send("stable", 2, claim="wrong"), 409)
         self.assertEqual(self.send("stable", 2, claim=claim), 303)
-        self.assertTrue(self.job()["done"])
+        self.assertFalse(self.job()["auto_done"])
+        self.assertFalse(self.job()["job"])
         self.assertEqual(self.summary()["log"][0]["mode"], "manual")
         self.assertIsNone(self.summary()["last"])
-        self.assertEqual(self.run_action("claim").status_code, 409)
-        self.assertEqual(self.send("stable", 3), 303)
-        self.run_action("manual", 3)
+        self.assertEqual(self.run_action("claim", ref=ref).status_code, 409)
+        self.run_action("manual")
         self.services.send_email.assert_called_once()
+        self.assertEqual(self.send("stable", 2), 303)
+        self.assertTrue(self.job()["auto_done"])
+        self.assertEqual(self.send("stable", 2), 409)
+
+    def test_immediate_manual_after_initial_auto_and_manual(self):
+        self.send()
+        old_ref = ""
+        for i in range(3):
+            if i == 1:
+                self.assertEqual(self.send("stable", 1), 303)
+            self.assertEqual(self.run_action("manual", 1, key=str(i)*32).status_code, 303)
+            ref = self.job()["job"]["ref"]
+            self.assertNotEqual(ref, old_ref)
+            self.assertEqual(self.run_action("claim", 1, ref=old_ref).status_code, 409)
+            with patch.object(tracking, "_now", return_value=self.now):
+                form = self.client.get(self.route).get_data(as_text=True)
+                self.assertIn("Prendre en charge la demande manuelle", form)
+                self.assertIn(ref, form)
+                self.assertEqual(self.client.get("/sessions/cnaps/progression").json["phase"], "queued")
+            claim = self.token(self.run_action("claim", 1, ref=ref))
+            self.run_action("manual", 1, key="f"*32)
+            self.assertEqual(self.services.send_email.call_count, i+1)
+            self.assertEqual(self.send("stable", 1, claim=claim), 303)
+            old_ref = ref
+        self.assertEqual(self.read()[0], 5)
+        self.assertTrue(self.job()["auto_done"])
+        self.assertEqual([item["mode"] for item in self.summary()["log"]],
+                         ["manual", "manual", "auto", "manual", "initial"])
+        self.assertFalse(self.job()["job"])
+
+    def test_scheduled_run_prevents_concurrent_click_only(self):
+        self.send()
+        claim = self.token(self.run_action("claim"))
+        self.run_action("manual")
+        self.services.send_email.assert_not_called()
+        self.assertEqual(self.send("stable", 2, claim=claim), 303)
+        self.run_action("manual")
+        self.services.send_email.assert_called_once()
+        self.assertTrue(self.job()["job"]["ref"])
+
+    def test_replacement_invalidates_old_signal(self):
+        self.send()
+        self.run_action("manual")
+        old_ref = self.job()["job"]["ref"]
+        self.run_action("manual", key="b"*32)
+        self.services.send_email.assert_called_once()
+        self.now = self.now.replace(minute=20)
+        self.assertTrue(self.job()["retryable"])
+        self.run_action("manual", key="c"*32)
+        self.assertEqual(self.services.send_email.call_count, 2)
+        self.assertNotEqual(old_ref, self.job()["job"]["ref"])
+        self.assertEqual(self.run_action("claim", ref=old_ref).status_code, 409)
+        self.assertEqual(self.client.get("/sessions/cnaps/progression").status_code, 200)
+        self.assertEqual(self.app.test_client().get("/sessions/cnaps/progression").status_code, 403)
+        self.assertEqual(self.run_action("manual", key="").status_code, 400)
 
     def test_smoke_test_is_once_and_never_reserves_a_run(self):
         self.send()

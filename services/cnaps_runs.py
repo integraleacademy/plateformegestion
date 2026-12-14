@@ -1,4 +1,4 @@
-"""One private request/claim per Paris day, also shared by the scheduled run.
+"""One automatic run per Paris day and one run per explicit manual request.
 
 Mail is only a wake-up signal. It has no URLs, credentials or calendar data.
 The operator must authenticate and match the request on the platform itself.
@@ -7,10 +7,11 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
 import hmac
+import re
 import secrets
 import sqlite3
 
-from flask import abort, current_app, redirect, render_template, request, session, url_for
+from flask import abort, current_app, jsonify, redirect, render_template, request, session, url_for
 
 RECIPIENT = "clement@integraleacademy.com"
 TEST = "test"
@@ -30,19 +31,40 @@ def _find(db, slot):
     return {}
 
 
+def _active(db, day):
+    # Old versions used the date as slot for both kinds. Never reuse these
+    # rows for a new manual request, and keep the original history intact.
+    row = db.execute(
+        """SELECT slot FROM cnaps_runs WHERE slot != ? AND substr(requested,1,10)=?
+           AND status IN ('queued','running','send_failed')
+           ORDER BY status='running' DESC, rowid DESC LIMIT 1""", (TEST, day)).fetchone()
+    return dict(_find(db, row[0]), slot=row[0]) if row else {}
+
+
+def _retryable(job, now):
+    if not job or job["status"] == "running":
+        return False
+    return (job["status"] == "send_failed" or
+            now - datetime.fromisoformat(job["requested"]) >= timedelta(minutes=15))
+
+
+def _auto_done(state, day):
+    return (state.get("auto") or "")[:10] >= day
+
+
 def status(path, state, now, include_test=False):
     day = now.date().isoformat()
     job = test = {}
     if path.exists():
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cnaps_runs'").fetchone():
-                job = _find(db, day)
+                job = _active(db, day)
                 if include_test:
                     test = _find(db, TEST)
     since = job.get("started") or job.get("requested")
     overdue = bool(since and now - datetime.fromisoformat(since) > timedelta(hours=1))
-    return dict(today=day, tomorrow=(now.date()+timedelta(days=1)).isoformat(), job=job,
-                done=last_day(state) >= day, delayed=overdue, test=test)
+    return dict(today=day, job=job, auto_done=_auto_done(state, day), retryable=_retryable(job, now),
+                request_key=secrets.token_hex(16), delayed=overdue, test=test)
 
 
 @contextmanager
@@ -57,17 +79,27 @@ def _subject(slot, ref, day):
     return f"IA CNAPS {'TEST' if slot == TEST else 'MANUEL'} {day} {ref}"
 
 
-def _notify(services, tracking, now, test):
+def _notify(services, tracking, now, test, request_key=""):
     day = now.date().isoformat()
-    slot = TEST if test else day
+    if not test and not re.fullmatch(r"[a-f0-9]{32}", request_key):
+        abort(400, "Rechargez la page avant de lancer une synchronisation.")
+    slot = TEST if test else "manual:" + request_key
     ref = secrets.token_hex(8).upper()
     path = tracking._path(services)
     with _exclusive(path) as db:
-        version, state = tracking._read(db)
+        version, _ = tracking._read(db)
         if not version:
             abort(409)
-        if _find(db, slot) or (not test and last_day(state) >= day):
+        # Replaying the same form never emits another signal, even after
+        # completion. A fresh form is eligible as soon as the worker finishes.
+        if _find(db, slot):
             return False
+        if not test:
+            previous = _active(db, day)
+            if previous:
+                if not _retryable(previous, now):
+                    return False
+                db.execute("UPDATE cnaps_runs SET status='superseded' WHERE slot=?", (previous["slot"],))
         db.execute("INSERT INTO cnaps_runs(slot,ref,requested,status) VALUES(?,?,?,'queued')",
                    (slot, ref, now.isoformat(timespec="minutes")))
     # Commit BEFORE the sole notification. A timeout does not imply non-delivery.
@@ -90,32 +122,51 @@ def _claim(services, tracking, now, expected):
     token = secrets.token_urlsafe(32)
     with _exclusive(tracking._path(services)) as db:
         version, state = tracking._read(db)
-        job = _find(db, day)
-        if not version or last_day(state) >= day or (job and job["status"] not in ("queued", "send_failed")):
-            abort(409, "Passage déjà pris en charge ou terminé.")
-        if expected != job.get("ref", ""):
-            abort(409, "La demande a changé.")
+        job = _active(db, day)
+        if not version or job.get("status") == "running":
+            abort(409, "Un passage est déjà en cours.")
         stamp = now.isoformat(timespec="minutes")
-        if not job:
-            db.execute("INSERT INTO cnaps_runs(slot,ref,requested,status) VALUES(?, '', ?, 'queued')", (day, stamp))
+        if expected:
+            # Even a late signal cannot take a different request or fall back
+            # to the automatic run when its own reference is already consumed.
+            if expected != job.get("ref"):
+                abort(409, "La demande manuelle a changé ou a déjà été traitée.")
+            slot = job["slot"]
+        else:
+            slot = day
+            if _auto_done(state, day) or _find(db, slot) or (job and not _retryable(job, now)):
+                abort(409, "Passage automatique déjà enregistré ou demande manuelle active.")
+            if job:
+                db.execute("UPDATE cnaps_runs SET status='superseded' WHERE slot=?", (job["slot"],))
+            db.execute("INSERT INTO cnaps_runs(slot,ref,requested,status) VALUES(?, '', ?, 'queued')", (slot, stamp))
         db.execute("UPDATE cnaps_runs SET status='running',started=?,claim_hash=? WHERE slot=?",
-                   (stamp, sha256(token.encode()).hexdigest(), day))
+                   (stamp, sha256(token.encode()).hexdigest(), slot))
     return token
 
 
 def finish(db, now, token):
-    day = now.date().isoformat()
     if not token:
         abort(409, "Aucun passage réservé pour ce relevé.")
-    row = db.execute("SELECT claim_hash,ref FROM cnaps_runs WHERE slot=? AND status='running'", (day,)).fetchone()
+    row = db.execute(
+        """SELECT claim_hash,ref,slot FROM cnaps_runs
+           WHERE substr(requested,1,10)=? AND status='running'""", (now.date().isoformat(),)).fetchone()
     if not row or not hmac.compare_digest(row[0], sha256(token.encode()).hexdigest()):
         abort(409, "Le passage est déjà terminé ou ne correspond pas à cette réservation.")
     db.execute("UPDATE cnaps_runs SET status='done',finished=?,claim_hash=NULL WHERE slot=?",
-               (now.isoformat(timespec="minutes"), day))
-    return "manual" if row[1] else "auto"
+               (now.isoformat(timespec="minutes"), row[2]))
+    return ("manual" if row[1] else "auto"), row[1]
 
 
 def register(app, services, tracking):
+    @app.get("/sessions/cnaps/progression")
+    def cnaps_progress():
+        if not tracking._can_report(services):
+            abort(403)
+        run = status(tracking._path(services), {}, tracking._now())
+        response = jsonify(phase=run["job"].get("status", "idle"), retryable=run["retryable"])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.post("/sessions/cnaps/passage")
     def cnaps_passage():
         if not tracking._can_report(services):
@@ -131,7 +182,7 @@ def register(app, services, tracking):
         ref = request.form.get("ref", "")
         try:
             if action in ("manual", "test"):
-                _notify(services, tracking, now, action == "test")
+                _notify(services, tracking, now, action == "test", request.form.get("request_key", ""))
                 if action == "manual":
                     return redirect(url_for("sessions_home", statut=request.form.get("statut") or None,
                         formation=request.form.get("formation") or None,

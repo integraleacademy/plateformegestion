@@ -10,21 +10,29 @@
   <h1>Consigner un relevé CNAPS</h1>
   {% if error %}<p role="alert" class="cn-note">{{ error }} Aucune donnée enregistrée.</p><a class="secondary" href="{{ url_for('cnaps_report') }}">Recharger</a>
   {% else %}
-  <p>Administration · {{ today|datefr }} (Paris) · {{ 'Passage quotidien' if initialized else 'Initialisation' }}</p>
+  <p>Administration · {{ today|datefr }} (Paris) · {{ 'Suivi des passages' if initialized else 'Initialisation' }}</p>
   <p>Seul le suivi interne sera mis à jour. Aucun envoi au CNAPS et aucune modification du planning.</p>
   {% if initialized and not claim %}
-    {% if run.done %}<p class="cn-note">Le passage du jour est déjà enregistré.</p>
-    {% elif run.job.status == 'running' %}<p class="cn-note">Passage déjà pris en charge.</p>
+    {% if run.job.status == 'running' %}<p class="cn-note">Passage déjà pris en charge.</p>
     {% else %}
-      {% if run.job.ref %}<p>Demande manuelle du {{ today|datefr }} · Référence <strong>{{ run.job.ref }}</strong></p>
+      {% if run.job.ref %}
+        <p>Demande manuelle du {{ today|datefr }} · Référence <strong>{{ run.job.ref }}</strong> · En attente depuis {{ run.job.requested[11:16] }}</p>
+        <form method="post" action="{{ url_for('cnaps_passage') }}">
+          <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+          <input type="hidden" name="day" value="{{ today }}">
+          <input type="hidden" name="ref" value="{{ run.job.ref }}">
+          <button class="secondary" type="submit" name="action" value="claim">Prendre en charge la demande manuelle</button>
+        </form>
       {% else %}<p>Aucune demande manuelle pour le moment.</p>{% endif %}
-      <form method="post" action="{{ url_for('cnaps_passage') }}">
-        <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
-        <input type="hidden" name="day" value="{{ today }}">
-        <input type="hidden" name="ref" value="{{ run.job.ref or '' }}">
-        <p>Réservé au traitement de la synchronisation. Cette action réserve l’unique passage de la journée.</p>
-        <button class="secondary" type="submit" name="action" value="claim">Prendre en charge le passage du jour</button>
-      </form>
+      {% if run.auto_done %}<p>Le passage automatique du jour est déjà enregistré.</p>
+      {% elif not run.job or run.retryable %}
+        <form method="post" action="{{ url_for('cnaps_passage') }}">
+          <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+          <input type="hidden" name="day" value="{{ today }}">
+          <p>Réservé au traitement automatique quotidien.</p>
+          <button class="secondary" type="submit" name="action" value="claim">Prendre en charge le passage automatique du jour</button>
+        </form>
+      {% endif %}
     {% endif %}
     <h2>Vérification du relais</h2>
     <p>Expéditeur configuré · {{ sender }}<br>Destinataire · {{ recipient }}</p>

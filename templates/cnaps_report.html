@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relevé CNAPS · Intégrale Academy</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='1') }}">
+</head><body>
+<main class="cn-form">
+  <a class="cn-ref" href="{{ url_for('sessions_home', cnaps='toutes', _anchor='cnaps') }}">← Suivi CNAPS</a>
+  <h1>Consigner un relevé CNAPS</h1>
+  {% if error %}<p role="alert" class="cn-note">{{ error }} Aucune donnée enregistrée.</p><a class="secondary" href="{{ url_for('cnaps_report') }}">Recharger</a>
+  {% else %}
+  <p>Administration · {{ today|datefr }} (Paris) · {{ 'Passage quotidien' if initialized else 'Initialisation' }}</p>
+  <p>Seul le suivi interne sera mis à jour. Aucun envoi au CNAPS et aucune modification du planning.</p>
+  {% if last and last[:10] == today %}<p class="cn-note">Le passage du jour est déjà enregistré.</p>
+  {% else %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <label for="report">Relevé au format JSON</label>
+    <textarea id="report" name="report" required maxlength="48000" rows="10" spellcheck="false" autocomplete="off"></textarea>
+    <button class="primary" type="submit">Enregistrer le relevé</button>
+  </form>
+  <details><summary>Format du relevé</summary>
+    <p>Un bilan par jour. Pour un passage sans accès au portail, utilisez <code>{"jour":"{{ today }}","bilan":"stable"}</code>.</p>
+    <p>Pour un contrôle, utilisez le bilan <code>suivi</code> et la liste <code>fiches</code>. Chaque ligne suit le format <code>["id_session","F","lu","numéro_CNAPS","AAAA-MM-JJ"]</code>. F désigne la formation et E l’examen. Indiquez la date de début ou d’examen lue au CNAPS. Réservez <code>envoye</code> aux écritures confirmées.</p>
+    <p>En cas de difficulté, utilisez <code>partiel</code> ou <code>erreur</code> avec un <code>motif</code> et, pour les fiches concernées, <code>["id_session","E","revoir","conflit"]</code> ou <code>["id_session","F","erreur","acces"]</code>.</p>
+    {% for key, label in issues.items() %}<div><code>{{ key }}</code> · {{ label }}</div>{% endfor %}
+  </details>
+  {% endif %}{% endif %}
+</main></body></html>

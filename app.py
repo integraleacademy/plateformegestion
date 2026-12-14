@@ -49,7 +49,7 @@ from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
 )
-from services import jury_exams, jury_schedules, jury_workflow, session_catalogue
+from services import cnaps_tracking, jury_exams, jury_schedules, jury_workflow, session_catalogue
 from services.session_location import training_location, update_training_location
 from services.aps_day_distribution import grouped_day_minutes
 from services.afc_sst_planning import group_afc_sst_days, validate_afc_sst_days, is_afc_sst_slot
@@ -7721,6 +7721,7 @@ def sessions_home():
 
     return render_template(
         "sessions.html", title="Sessions de formation", sessions=rows,
+        cnaps=cnaps_tracking.overview(sys.modules[__name__], sessions),
         formations=formation_labels, formation=formation, status=status,
         status_labels=SESSION_STATUS_FILTERS, counts=counts, next_id=next_id,
         recap=recap, total_late=total_late, total_today=total_today,
@@ -14211,6 +14212,7 @@ except Exception:
     app.logger.exception("JURY_AFC_MIGRATION_FAILED")
 jury_workflow.register(app, sys.modules[__name__])
 jury_schedules.register(app, sys.modules[__name__])
+cnaps_tracking.register(app, sys.modules[__name__])
 
 # Start only after saved-planning migrations have completed.
 start_sst_certificate_reminder_scheduler()

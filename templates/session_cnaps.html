@@ -1,0 +1,113 @@
+{% macro stamp(value, fallback='—') -%}
+  {%- if value -%}<time datetime="{{ value }}">{{ value[:10]|datefr }}{% if value|length > 10 %} à {{ value[11:16] }}{% endif %}</time>{%- else -%}{{ fallback }}{%- endif -%}
+{%- endmacro %}
+
+{% macro link(view, anchor='cnaps') -%}
+  {{ url_for('sessions_home', formation=formation or none, statut=status, cnaps=view or none, _anchor=anchor) }}
+{%- endmacro %}
+
+{% macro portal(ref) -%}
+  <a class="cn-ref" href="https://espace-usagers.cnaps.interieur.gouv.fr/usager/app/espace-pm/mon-activite-formation/formation/{{ ref }}" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir la fiche CNAPS {{ ref }} dans un nouvel onglet">N° {{ ref }} <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='img/sessions-icons.svg') }}#external"></use></svg></a>
+{%- endmacro %}
+
+{% macro badge(item) -%}
+  <span class="cn-badge cn-{{ item.tone }}">{{ item.label }}</span>
+{%- endmacro %}
+
+{% macro cnaps_card(data, sid) %}
+  {% set row = data.cards.get(sid) %}
+  {% if row %}
+    <section class="cn-card" aria-label="Synchronisation CNAPS">
+      <div><strong>CNAPS</strong><a class="cn-ref" href="{{ link('toutes', 'cn-' ~ sid) if row in data.rows else link('toutes') }}">Voir le suivi →</a></div>
+      {% for label, item in [('Formation',row.F), ('Examen',row.E)] %}
+        <div><span>{{ label }}{% if item.ref %} · {{ portal(item.ref) }}{% endif %}</span>{{ badge(item) }}</div>
+        {% if item.remote and item.remote != item.planned %}<small>Au CNAPS le {{ stamp(item.remote) }} · prévu le {{ stamp(item.planned, 'date à définir') }}</small>{% endif %}
+      {% endfor %}
+      {% set dates = [row.F.checked, row.E.checked]|select|list %}
+      {% if dates %}<small>Dernier contrôle CNAPS le {{ stamp(dates|max) }}</small>{% endif %}
+    </section>
+  {% else %}
+    <div class="cn-off">CNAPS · {{ 'Suivi indisponible' if data.unavailable else 'Hors du suivi des sessions à venir' }}</div>
+  {% endif %}
+{% endmacro %}
+
+{% macro cell(item, key) %}
+  <td>
+    <div class="cn-wrap"><span class="cn-mobile">{{ 'Formation' if key == 'F' else 'Examen' }}</span>{{ badge(item) }}{% if item.ref %}{{ portal(item.ref) }}{% endif %}</div>
+    {% if item.remote and item.remote != item.planned %}
+      <div class="cn-diff">Plateforme le {{ stamp(item.planned, '—') }} · CNAPS le {{ stamp(item.remote) }}</div>
+    {% elif key == 'E' %}<div>{{ stamp(item.planned, 'Date à définir') }}</div>{% endif %}
+    {% if item.reason %}<div class="cn-diff">{{ item.reason }}</div>{% endif %}
+    {% if item.checked %}<small>Contrôle le {{ stamp(item.checked) }}</small>{% endif %}
+    {% if item.sent %}<small>Dernière synchro le {{ stamp(item.sent) }}</small>{% endif %}
+  </td>
+{% endmacro %}
+
+{% macro cnaps_panel(data) %}
+  {% set view = request.args.get('cnaps','') %}
+  {% set expanded = view in ('toutes', 'synchronisees', 'a-traiter') %}
+  <section class="cn-panel" id="cnaps" aria-labelledby="cn-heading">
+    <div class="cn-top">
+      <div class="cn-wrap">
+        <span class="cn-symbol" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg></span>
+        <div><h2 id="cn-heading">Synchronisation CNAPS</h2><small>APS et A3P · Puget-sur-Argens · Sessions à venir et examens en attente</small></div>
+      </div>
+      {% if not data.unavailable %}
+        <nav class="cn-wrap" aria-label="Filtrer le suivi CNAPS">
+          {% for key, n, label, tone in [('toutes',data.rows|length,'sessions' if data.rows|length != 1 else 'session','all'),('synchronisees',data.ok,'synchronisées' if data.ok != 1 else 'synchronisée','ok'),('a-traiter',data.todo,'non synchronisées' if data.todo != 1 else 'non synchronisée','warn')] %}
+            <a class="cn-filter cn-{{ tone }}" href="{{ link(key) }}" {% if view == key %}aria-current="true"{% endif %}><strong>{{ n }}</strong> {{ label }}</a>
+          {% endfor %}
+          <a class="cn-toggle" href="{{ link('' if expanded else 'toutes') }}">{{ 'Réduire ↑' if expanded else 'Voir le détail ↓' }}</a>
+        </nav>
+      {% endif %}
+    </div>
+    {% if data.unavailable %}
+      <p class="cn-note" role="alert">Suivi temporairement indisponible. Les statuts CNAPS ne peuvent pas être vérifiés.</p>
+    {% else %}
+      <div class="cn-dates">
+        <span>Dernière synchronisation <strong>{{ stamp(data.sent, 'Aucun envoi confirmé') }}</strong></span>
+        <span>Dernier contrôle CNAPS <strong>{{ stamp(data.checked, 'En attente') }}</strong></span>
+        <span>Dernier passage automatique <strong>{{ stamp(data.last, 'Pas encore exécuté') }}</strong></span>
+      </div>
+      {% if not data.initialized %}<p class="cn-note">En attente du premier relevé. Les déclarations restent à vérifier.</p>
+      {% elif data.stale %}<p class="cn-note" role="status">Aucun relevé récent. Les statuts reflètent le dernier contrôle connu.</p>{% endif %}
+      {% if data.log and data.log[0].result in ('erreur','partiel') %}<p class="cn-note">{{ data.log[0].title }} · {{ data.log[0].detail }}. Les dernières confirmations sont conservées.</p>{% endif %}
+      {% if data.initialized and data.todo == 1 and not expanded %}
+        {% set issue = data.rows|rejectattr('ok')|first %}
+        <a class="cn-note" href="{{ link('a-traiter') }}"><strong>{{ issue.label }} · {{ stamp(issue.start) }}</strong> · {% for label, item in [('Formation',issue.F),('Examen',issue.E)] if item.tone != 'ok' %}{{ label }} · {{ item.label|lower }}{% if item.remote and item.remote != item.planned %} · {{ stamp(item.planned) }} sur la plateforme, {{ stamp(item.remote) }} au CNAPS{% endif %} {% endfor %} →</a>
+      {% endif %}
+      {% if expanded %}
+        <div class="cn-body">
+          <div class="table-wrap">
+            <table aria-label="État des déclarations CNAPS par session">
+              <thead><tr><th scope="col">Session</th><th scope="col">Formation</th><th scope="col">Examen</th></tr></thead>
+              <tbody>
+              {% for row in data.rows if view == 'toutes' or (row.ok and view == 'synchronisees') or (not row.ok and view == 'a-traiter') %}
+                <tr id="cn-{{ row.sid }}" {% if not row.ok %}class="cn-pending"{% endif %}>
+                  <th scope="row">
+                    {% if row.exists %}<a class="cn-ref" href="{{ url_for('session_detail', sid=row.sid) }}">{{ row.label }} →</a>{% else %}{{ row.label }}{% endif %}
+                    <small>{{ stamp(row.start) }} au {{ stamp(row.end) }}</small>
+                    {% if row.withdrawn %}<small>Session retirée ou archivée · aucune suppression automatique</small>{% endif %}
+                  </th>
+                  {{ cell(row.F, 'F') }}{{ cell(row.E, 'E') }}
+                </tr>
+              {% else %}<tr><td colspan="3">Aucune session dans cette sélection.</td></tr>{% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="cn-legend">Une session est synchronisée quand les dates de début et d’examen correspondent au dernier relevé et qu’aucun changement suivi ne reste à traiter. Les fins et périodes viennent du planning. La date de synchronisation correspond au dernier envoi confirmé.</p>
+          {% if data.isolated %}
+            <details><summary>{{ data.isolated|length }} examen{{ 's' if data.isolated|length > 1 }} hors des sessions suivies</summary>
+              <p>Ces fiches sont conservées à part et ne sont pas comptées dans les écarts.</p>
+              {% for item in data.isolated %}<div>{{ item.code }} · {{ stamp(item.date) }} · {{ portal(item.ref) }}</div>{% endfor %}
+            </details>
+          {% endif %}
+          <details><summary>Historique des contrôles</summary>
+            {% for entry in data.log %}<div class="cn-log"><strong>{{ stamp(entry.at) }}</strong> · {{ entry.title }}{% if entry.detail %} · {{ entry.detail }}{% endif %} · {{ entry.checked }} fiche{{ 's' if entry.checked != 1 }} contrôlée{{ 's' if entry.checked != 1 }} · {{ entry.sent }} envoi{{ 's' if entry.sent != 1 }} confirmé{{ 's' if entry.sent != 1 }}</div>{% else %}<p>En attente du premier relevé.</p>{% endfor %}
+            {% if data.can_report %}<a class="cn-ref" href="{{ url_for('cnaps_report') }}">Consigner un relevé</a>{% endif %}
+          </details>
+        </div>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endmacro %}

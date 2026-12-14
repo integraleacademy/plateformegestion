@@ -1,0 +1,132 @@
+"""The calendar comparison uses no CNAPS credentials or network calls."""
+import json
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from flask import Flask
+
+from services import cnaps_tracking as tracking
+
+
+class TrackingTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.training = dict(id="demo", formation="APS", date_debut="2031-02-01",
+                             date_fin="2031-02-20", date_exam="2031-02-21")
+        self.items = [self.training, dict(self.training, id="other", formation="AFC_APS_SSIAP")]
+        self.services = SimpleNamespace(
+            DATA_DIR=folder.name, ADMIN_USER="admin", is_admin_session_valid=lambda: True,
+            session_input_date=lambda day: day or "",
+            session_modality_date_range=lambda row, name: row.get(name),
+            training_location=lambda row: row.get("room", "Puget"),
+            load_sessions=lambda: {"sessions": self.items})
+        self.app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
+        self.app.secret_key = "testing-only"
+        self.app.testing = True
+        self.app.add_url_rule("/sessions", "sessions_home", lambda: "ok")
+        self.app.jinja_env.globals["session_location_csrf"] = lambda: "token"
+        self.app.jinja_env.filters["datefr"] = lambda x: x
+        tracking.register(self.app, self.services)
+        self.client = self.app.test_client()
+        self.route = "/sessions/cnaps/releve"
+        self.now = datetime(2031, 1, 1, 17, tzinfo=tracking.PARIS)
+        self.source = lambda: tracking._source(self.services, self.items)
+        self.initial = [["demo", "F", "envoye", "101", "2031-02-01"],
+                        ["demo", "E", "lu", "102", "2031-02-21"]]
+        with self.client.session_transaction() as session:
+            session.update(admin_email="admin", session_location_csrf="token")
+
+    def read(self):
+        return tracking._load(self.services)
+
+    def summary(self):
+        return tracking._summary(self.source(), self.read()[1], self.now.date().isoformat())
+
+    def send(self, result="initial", day=1, revision=None, csrf="token", **kwargs):
+        self.now = self.now.replace(day=day)
+        payload = dict(jour=self.now.date().isoformat(), bilan=result, **kwargs)
+        if result == "initial":
+            payload.setdefault("fiches", self.initial)
+        version = revision or tracking._revision(self.read()[0], self.source())
+        with patch.object(tracking, "_now", return_value=self.now):
+            return self.client.post(self.route, data=dict(csrf=csrf, revision=version,
+                                                          report=json.dumps(payload))).status_code
+
+    def test_scoped_ledger_and_pending_row(self):
+        self.assertEqual(self.summary()["todo"], 1)
+        self.assertFalse(tracking._path(self.services).exists())
+        self.assertEqual(self.send(isoles=[["A3P", "301", "2031-02-12"]]), 303)
+        self.items.append(dict(self.training, id="new", formation="A3P"))
+        data = self.summary()
+        self.assertEqual((data["ok"], data["todo"], len(data["isolated"])), (1, 1, 1))
+        self.assertEqual(data["cards"]["new"]["F"]["tone"], "new")
+        self.assertEqual(data["log"][0]["checked"], 3)
+        self.assertIsNone(data["last"])
+
+    def test_exam_discrepancy_and_corrected_source(self):
+        self.initial[1][-1] = "2031-02-24"
+        self.assertEqual(self.send(), 303)
+        data = self.summary()["cards"]["demo"]
+        self.assertEqual((data["F"]["tone"], data["E"]["tone"]), ("ok", "warn"))
+        self.training["date_exam"] = "2031-02-24"
+        self.assertEqual(self.summary()["ok"], 1)
+        self.training["elearning"] = {"start": "2031-02-01", "end": "2031-02-02"}
+        data = self.summary()["cards"]["demo"]
+        self.assertEqual((data["F"]["tone"], data["E"]["tone"]), ("warn", "ok"))
+
+    def test_daily_run_does_not_update_last_confirmed_write(self):
+        self.assertEqual(self.send(), 303)
+        self.assertEqual(self.send("stable", 2), 303)
+        self.assertEqual(self.send("stable", 2), 400)
+        data = self.summary()
+        self.assertEqual(data["sent"], data["checked"])
+        self.assertTrue(data["last"].startswith("2031-01-02T17:00"))
+        self.assertEqual(self.send("suivi", 3, fiches=[self.initial[1]]), 303)
+        data = self.summary()
+        self.assertTrue(data["checked"].startswith("2031-01-03"))
+        self.assertEqual(data["sent"], "2031-01-01")
+        self.now = self.now.replace(day=5)
+        self.assertTrue(self.summary()["stale"])
+
+    def test_partial_run_error_and_recovery(self):
+        self.send()
+        self.training["date_exam"] = "2031-02-25"
+        self.assertEqual(self.send("partiel", 2, motif="incertain",
+                                   fiches=[["demo", "E", "erreur", "incertain"]]), 303)
+        state = self.summary()["cards"]["demo"]["E"]
+        self.assertEqual((state["tone"], state["ref"], state["remote"]), ("bad", "102", "2031-02-21"))
+        self.assertEqual(self.send("suivi", 3, fiches=[["demo", "E", "envoye", "102", "2031-02-25"]]), 303)
+        self.assertEqual(self.summary()["ok"], 1)
+        self.assertEqual(self.send("erreur", 4, motif="acces"), 303)
+        self.assertTrue(self.summary()["sent"].startswith("2031-01-03"))
+        self.assertEqual(self.summary()["log"][0]["result"], "erreur")
+
+    def test_retirement_keeps_references(self):
+        self.send()
+        self.training["archived"] = True
+        self.assertTrue(self.summary()["cards"]["demo"]["withdrawn"])
+        self.items.pop(0)
+        data = self.summary()["cards"]["demo"]
+        self.assertEqual((data["withdrawn"], data["exists"], data["F"]["ref"]), (True, False, "101"))
+
+    def test_access_csrf_and_stale_calendar(self):
+        self.assertEqual(self.client.get(self.route).status_code, 200)
+        self.assertEqual(self.send(csrf="wrong"), 403)
+        revision = tracking._revision(0, self.source())
+        self.training["date_fin"] = "2031-02-19"
+        self.assertEqual(self.send(revision=revision), 409)
+        self.assertEqual(self.app.test_client().get(self.route).status_code, 403)
+        self.assertEqual(self.read()[0], 0)
+
+    def test_reject_duplicate_invalid_or_changed_reference_atomically(self):
+        for ref in ("101", "12a", "123/45"):
+            self.assertEqual(self.send(fiches=[self.initial[0], ["demo", "E", "lu", ref, "2031-02-21"]]), 400)
+            self.assertEqual(self.read()[0], 0)
+        self.send()
+        self.assertEqual(self.send("suivi", 2, fiches=[["demo", "F", "lu", "999", "2031-02-01"]]), 400)
+        self.assertEqual(self.read()[0], 1)

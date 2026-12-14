@@ -1,0 +1,62 @@
+.cn-panel, .cn-form {
+  margin:0 0 20px; background:#fff; border:1px solid var(--line); border-radius:15px;
+  box-shadow:0 3px 8px #192a3805; scroll-margin-top:12px; font-size:var(--catalogue-secondary);
+}
+.cn-top, .cn-dates, .cn-wrap, .cn-card > div { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.cn-top, .cn-card > div { justify-content:space-between }
+.cn-top { padding:15px 18px; gap:12px }
+.cn-top > .cn-wrap:first-child { flex-wrap:nowrap; gap:12px }
+.cn-symbol { width:42px; height:42px; background:var(--brand); color:var(--gold); border-radius:12px; flex:none; display:grid; place-items:center }
+.cn-top h2 { font-size:1.21rem; font-weight:740; letter-spacing:-.03em; margin:0; line-height:1.3 }
+.cn-panel small, .cn-card small { display:block; font-size:.86rem; font-weight:500; color:var(--muted); margin-top:3px }
+.cn-dates { border-top:1px solid #e6ecf0; padding:11px 18px; color:var(--muted); gap:8px 26px; font-variant-numeric:tabular-nums }
+.cn-dates strong { display:inline-block; font-weight:670; color:var(--ink); margin-left:3px }
+.cn-all, .cn-new { color:#214b73; background:#edf3fb }
+.cn-ok { color:#106349; background:#e4f6ed }
+.cn-warn, .cn-note { color:#84470d; background:#fff3d9 }
+.cn-bad { color:#a51b26; background:#fee6ea }
+.cn-filter, .cn-toggle, .cn-badge { align-items:center; display:inline-flex; gap:6px; border-radius:9px; font-size:.9rem; font-weight:650 }
+.cn-filter, .cn-toggle { padding:6px 12px; min-height:40px }
+.cn-filter strong { font-size:1.05rem }
+.cn-toggle { color:#fff; background:var(--brand) }
+.cn-filter:hover, .cn-filter[aria-current] { box-shadow:inset 0 0 0 1.5px currentColor }
+.cn-toggle:hover { background:#354f62 }
+.cn-badge { font-size:.83rem; padding:4px 9px; border-radius:7px; line-height:1.4 }
+.cn-badge::before { content:""; height:6px; width:6px; background:currentColor; border-radius:50% }
+.cn-note { display:block; padding:10px 14px; margin:0 14px 12px; border-radius:9px; line-height:1.55 }
+a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
+.cn-ref { color:#214e73; font-weight:650; text-underline-offset:3px }
+.cn-body { padding:0 18px 12px; overflow-wrap:anywhere }
+.cn-body table { font-size:.93rem; table-layout:fixed }
+.cn-body th, .cn-body td { padding:12px; scroll-margin-top:8px }
+.cn-body thead { background:#f3f6f9; color:#495d6d }
+.cn-body thead th:first-child { width:28% }
+.cn-body tbody tr:target { outline:2px solid #4282a2; outline-offset:-2px }
+.cn-pending { background:#fffbf2 }
+.cn-diff { color:#8d4308; font-weight:670 }
+.cn-mobile { display:none }
+.cn-legend { color:var(--muted); font-size:.88rem; margin:13px 0 }
+.cn-body details, .cn-form details { padding:10px 2px; border-top:1px solid var(--line) }
+.cn-body summary, .cn-form summary { font-weight:670 }
+.cn-body details[open] summary, .cn-log { margin-bottom:8px }
+.cn-card, .cn-off { border-radius:12px; background:#f6f8fa; border:1px solid #e3e8ec; padding:10px 12px; font-size:.87rem }
+.cn-card { display:grid; gap:6px }
+.cn-card > div:first-child strong { font-size:.81rem; letter-spacing:.05em }
+.cn-card small, .cn-off { font-size:.81rem; color:#455a6b }
+.cn-form { width:min(94vw,800px); margin:4vh auto; padding:clamp(16px,4vw,36px); font-size:1rem; overflow-wrap:anywhere }
+.cn-form h1, .cn-form p, .cn-form form { margin:16px 0 }
+.cn-form textarea { display:block; width:100%; padding:12px; margin:8px 0 16px; border:1px solid #7e94a5; border-radius:9px; resize:vertical; font:14px/1.5 monospace }
+@media (max-width:810px) {
+  .cn-top { padding:12px }
+  .cn-top nav { display:grid; grid-template-columns:1fr 1fr; width:100% }
+  .cn-filter, .cn-toggle { padding:7px; font-size:.84rem; justify-content:center }
+  .cn-dates { display:grid; padding:10px 12px; font-size:.85rem }
+  .cn-dates span { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px }
+  .cn-body { padding:0 12px 8px }
+  .cn-body thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .cn-body table, .cn-body tbody, .cn-body tr, .cn-body td, .cn-body tbody th { display:block; width:100% }
+  .cn-body tr { border:1px solid var(--line); border-radius:10px; padding:6px 0; margin-bottom:8px }
+  .cn-body td, .cn-body tbody th { padding:6px 10px; border:0 }
+  .cn-mobile { display:inline; font-weight:650 }
+}
+.cn-ref .icon { width:13px; height:13px; vertical-align:-1px }

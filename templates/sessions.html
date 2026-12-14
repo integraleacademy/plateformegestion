@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-dialogs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-distribution.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='cartes-20261126') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='2') }}">
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='cartes-20261126') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
 </head>
@@ -17,6 +17,7 @@
 {% from 'session_visuals.html' import milestones, attention, jury_summary %}
 {% from 'session_distribution.html' import distribution with context %}
 {% from 'session_cnaps.html' import cnaps_panel, cnaps_card with context %}
+{% from 'session_prefecture.html' import prefecture_panel, prefecture_card with context %}
 {% macro icon(name) -%}
   <svg class="icon" aria-hidden="true" focusable="false"><use href="{{ url_for('static', filename='img/sessions-icons.svg') }}#{{ name }}"></use></svg>
 {%- endmacro %}
@@ -75,6 +76,7 @@
   </nav>
 
   {{ cnaps_panel(cnaps) }}
+  {{ prefecture_panel(prefecture) }}
 
   <section class="filters" aria-labelledby="filter-title">
     <h2 id="filter-title">{{ icon('filter') }} Formation</h2>
@@ -134,6 +136,7 @@
           {{ distribution(s, immediate=true) }}
           {{ milestones(s, show_period=true) }}
           {% if code in ('APS','A3P') %}{{ cnaps_card(cnaps, s.id) }}{% endif %}
+          {% if s.id in prefecture.cards %}{{ prefecture_card(prefecture.cards[s.id]) }}{% endif %}
           {% set contracts = session_trainer_contract_summary(s) %}
           {% if contracts or item.state != 'terminees' %}
           <section class="follow-up" aria-label="Organisation de la session">

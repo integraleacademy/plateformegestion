@@ -68,7 +68,33 @@
         <span>Dernière synchronisation <strong>{{ stamp(data.sent, 'Aucun envoi confirmé') }}</strong></span>
         <span>Dernier contrôle CNAPS <strong>{{ stamp(data.checked, 'En attente') }}</strong></span>
         <span>Dernier passage automatique <strong>{{ stamp(data.last, 'Pas encore exécuté') }}</strong></span>
+        {% if data.manual %}<span>Dernier passage manuel <strong>{{ stamp(data.manual) }}</strong></span>{% endif %}
       </div>
+      {% if data.can_report and data.initialized %}
+        {% set run = data.run %}
+        <div class="cn-manual">
+          <form action="{{ url_for('cnaps_passage') }}" method="post">
+            <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+            <input type="hidden" name="day" value="{{ run.today }}">
+            <input type="hidden" name="action" value="manual">
+            <input type="hidden" name="statut" value="{{ status }}">
+            <input type="hidden" name="formation" value="{{ formation }}">
+            <input type="hidden" name="view" value="{{ view }}">
+            <button type="submit" class="primary" aria-describedby="cn-run-info" {% if run.done or run.job %}disabled{% endif %}>
+              <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg>
+              Synchroniser maintenant
+            </button>
+          </form>
+          <span id="cn-run-info" role="status">
+            {% if run.done %}<strong>Passage du jour effectué.</strong> Prochain passage possible le {{ stamp(run.tomorrow) }}.
+            {% elif run.job.status == 'running' %}<strong>Passage en cours depuis {{ run.job.started[11:16] }}.</strong> {% if run.delayed %}Bilan non reçu. Vérifiez la tâche dans ChatGPT.{% endif %}
+            {% elif run.job.status == 'send_failed' %}<strong>Demande enregistrée, envoi du signal non confirmé.</strong> Le passage quotidien reste prévu.
+            {% elif run.job %}<strong>Demande enregistrée à {{ run.job.requested[11:16] }}.</strong> En attente de prise en charge. {% if run.delayed %}Vérifiez la tâche dans ChatGPT.{% endif %}
+            {% else %}Ce clic remplace le passage prévu vers 17 h. Un seul passage par jour, sans suppression automatique.{% endif %}
+          </span>
+          {% if run.job and not run.done %}<a class="cn-ref" href="{{ link(view) }}">Actualiser le suivi</a>{% endif %}
+        </div>
+      {% endif %}
       {% if not data.initialized %}<p class="cn-note">En attente du premier relevé. Les déclarations restent à vérifier.</p>
       {% elif data.stale %}<p class="cn-note" role="status">Aucun relevé récent. Les statuts reflètent le dernier contrôle connu.</p>{% endif %}
       {% if data.log and data.log[0].result in ('erreur','partiel') %}<p class="cn-note">{{ data.log[0].title }} · {{ data.log[0].detail }}. Les dernières confirmations sont conservées.</p>{% endif %}
@@ -103,7 +129,7 @@
             </details>
           {% endif %}
           <details><summary>Historique des contrôles</summary>
-            {% for entry in data.log %}<div class="cn-log"><strong>{{ stamp(entry.at) }}</strong> · {{ entry.title }}{% if entry.detail %} · {{ entry.detail }}{% endif %} · {{ entry.checked }} fiche{{ 's' if entry.checked != 1 }} contrôlée{{ 's' if entry.checked != 1 }} · {{ entry.sent }} envoi{{ 's' if entry.sent != 1 }} confirmé{{ 's' if entry.sent != 1 }}</div>{% else %}<p>En attente du premier relevé.</p>{% endfor %}
+            {% for entry in data.log %}<div class="cn-log"><strong>{{ stamp(entry.at) }}</strong>{% if entry.result != 'initial' %} · {{ 'Manuel' if entry.mode == 'manual' else 'Automatique' }}{% endif %} · {{ entry.title }}{% if entry.detail %} · {{ entry.detail }}{% endif %} · {{ entry.checked }} fiche{{ 's' if entry.checked != 1 }} contrôlée{{ 's' if entry.checked != 1 }} · {{ entry.sent }} envoi{{ 's' if entry.sent != 1 }} confirmé{{ 's' if entry.sent != 1 }}</div>{% else %}<p>En attente du premier relevé.</p>{% endfor %}
             {% if data.can_report %}<a class="cn-ref" href="{{ url_for('cnaps_report') }}">Consigner un relevé</a>{% endif %}
           </details>
         </div>

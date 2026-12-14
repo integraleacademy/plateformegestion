@@ -1,15 +1,17 @@
 """The calendar comparison uses no CNAPS credentials or network calls."""
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from flask import Flask
 
 from services import cnaps_tracking as tracking
+from services import cnaps_runs
 
 
 class TrackingTests(unittest.TestCase):
@@ -20,6 +22,7 @@ class TrackingTests(unittest.TestCase):
                              date_fin="2031-02-20", date_exam="2031-02-21")
         self.items = [self.training, dict(self.training, id="other", formation="AFC_APS_SSIAP")]
         self.services = SimpleNamespace(
+            send_email=Mock(return_value=(True, None)),
             DATA_DIR=folder.name, ADMIN_USER="admin", is_admin_session_valid=lambda: True,
             session_input_date=lambda day: day or "",
             session_modality_date_range=lambda row, name: row.get(name),
@@ -47,14 +50,32 @@ class TrackingTests(unittest.TestCase):
     def summary(self):
         return tracking._summary(self.source(), self.read()[1], self.now.date().isoformat())
 
-    def send(self, result="initial", day=1, revision=None, csrf="token", **kwargs):
+    def run_action(self, action, day=2, ref="", csrf="token"):
+        self.now = self.now.replace(day=day)
+        with patch.object(tracking, "_now", return_value=self.now):
+            return self.client.post("/sessions/cnaps/passage", data=dict(
+                action=action, ref=ref, csrf=csrf, day=self.now.date().isoformat()))
+
+    def job(self):
+        return cnaps_runs.status(tracking._path(self.services), self.read()[1], self.now, True)
+
+    def token(self, response):
+        self.assertEqual(response.status_code, 200)
+        return re.search('name="claim" value="([^"]+)"', response.get_data(as_text=True))[1]
+
+    def send(self, result="initial", day=1, revision=None, csrf="token", claim=None, **kwargs):
         self.now = self.now.replace(day=day)
         payload = dict(jour=self.now.date().isoformat(), bilan=result, **kwargs)
         if result == "initial":
             payload.setdefault("fiches", self.initial)
         version = revision or tracking._revision(self.read()[0], self.source())
+        if result != "initial" and claim is None:
+            response = self.run_action("claim", day)
+            if response.status_code != 200:
+                return response.status_code
+            claim = self.token(response)
         with patch.object(tracking, "_now", return_value=self.now):
-            return self.client.post(self.route, data=dict(csrf=csrf, revision=version,
+            return self.client.post(self.route, data=dict(csrf=csrf, revision=version, claim=claim or "",
                                                           report=json.dumps(payload))).status_code
 
     def test_scoped_ledger_and_pending_row(self):
@@ -82,7 +103,7 @@ class TrackingTests(unittest.TestCase):
     def test_daily_run_does_not_update_last_confirmed_write(self):
         self.assertEqual(self.send(), 303)
         self.assertEqual(self.send("stable", 2), 303)
-        self.assertEqual(self.send("stable", 2), 400)
+        self.assertEqual(self.send("stable", 2), 409)
         data = self.summary()
         self.assertEqual(data["sent"], data["checked"])
         self.assertTrue(data["last"].startswith("2031-01-02T17:00"))
@@ -130,3 +151,50 @@ class TrackingTests(unittest.TestCase):
         self.send()
         self.assertEqual(self.send("suivi", 2, fiches=[["demo", "F", "lu", "999", "2031-02-01"]]), 400)
         self.assertEqual(self.read()[0], 1)
+
+    def test_manual_single_signal_claim_and_scheduled_exclusion(self):
+        self.send()
+        self.run_action("manual", 1)
+        self.services.send_email.assert_not_called()
+        self.assertEqual(self.run_action("manual", csrf="incorrect").status_code, 403)
+        for _ in range(2):
+            self.assertEqual(self.run_action("manual").status_code, 303)
+        ref = self.job()["job"]["ref"]
+        self.services.send_email.assert_called_once()
+        args = self.services.send_email.call_args.args
+        self.assertEqual(args[1], "IA CNAPS MANUEL 2031-01-02 " + ref)
+        self.assertNotIn("demo", str(args))
+        self.assertEqual(self.run_action("claim", ref="wrong").status_code, 409)
+        claim = self.token(self.run_action("claim", ref=ref))
+        self.assertEqual(self.run_action("claim", ref=ref).status_code, 409)
+        self.assertEqual(self.send("stable", 2, claim="wrong"), 409)
+        self.assertEqual(self.send("stable", 2, claim=claim), 303)
+        self.assertTrue(self.job()["done"])
+        self.assertEqual(self.summary()["log"][0]["mode"], "manual")
+        self.assertIsNone(self.summary()["last"])
+        self.assertEqual(self.run_action("claim").status_code, 409)
+        self.assertEqual(self.send("stable", 3), 303)
+        self.run_action("manual", 3)
+        self.services.send_email.assert_called_once()
+
+    def test_smoke_test_is_once_and_never_reserves_a_run(self):
+        self.send()
+        for _ in range(2):
+            self.run_action("test", 1)
+        ref = self.job()["test"]["ref"]
+        self.assertEqual(self.run_action("ack", 1, ref="wrong").status_code, 409)
+        self.assertEqual(self.run_action("ack", 1, ref=ref).status_code, 303)
+        self.assertEqual(self.job()["test"]["status"], "received")
+        self.assertFalse(self.job()["job"])
+        self.services.send_email.assert_called_once()
+        self.assertEqual(self.read()[0], 1)
+
+    def test_signal_error_remains_available_to_daily_worker(self):
+        self.send()
+        self.services.send_email.return_value = (False, "timeout")
+        self.run_action("manual")
+        job = self.job()["job"]
+        self.assertEqual(job["status"], "send_failed")
+        self.run_action("manual")
+        self.services.send_email.assert_called_once()
+        self.assertEqual(self.run_action("claim", ref=job["ref"]).status_code, 200)

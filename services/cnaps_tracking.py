@@ -1,6 +1,6 @@
 """Private, read-only comparison with the last CNAPS observations.
 
-The daily operator is the only writer of reports. No portal calls, no scheduler
+The daily or manual operator records the result. No portal calls, no scheduler
 and no writes to the training catalogue are performed by this module.
 """
 from contextlib import closing
@@ -11,9 +11,12 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
 from zoneinfo import ZoneInfo
 
 from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
+
+from services import cnaps_runs
 
 PARIS = ZoneInfo("Europe/Paris")
 KINDS = ("APS", "A3P")
@@ -136,9 +139,9 @@ def _summary(rows, state, today):
     visible.sort(key=lambda r: (r["start"], r["sid"]))
     count = sum(r["ok"] for r in visible)
     isolated = [v for v in state.get("isolated", []) if v["date"] >= today]
-    latest = state.get("auto") or state.get("initial")
+    latest = cnaps_runs.last_day(state)
     return dict(rows=visible, cards=cards, ok=count, todo=len(visible)-count,
-                isolated=isolated, log=state.get("log", []), last=state.get("auto"),
+                isolated=isolated, log=state.get("log", []), last=state.get("auto"), manual=state.get("manual"),
                 checked=state.get("checked"), sent=state.get("sent"),
                 stale=bool(latest and latest[:10] < (date.fromisoformat(today)-timedelta(days=1)).isoformat()))
 
@@ -151,8 +154,10 @@ def _can_report(services):
 def overview(services, sessions):
     try:
         version, state = _load(services)
-        data = _summary(_source(services, sessions), state, _now().date().isoformat())
-        return dict(data, initialized=bool(version), can_report=_can_report(services))
+        now = _now()
+        data = _summary(_source(services, sessions), state, now.date().isoformat())
+        return dict(data, initialized=bool(version), can_report=_can_report(services),
+                    run=cnaps_runs.status(_path(services), state, now))
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
         current_app.logger.exception("Suivi CNAPS indisponible")
         return {"unavailable": True, "cards": {}}
@@ -173,14 +178,14 @@ def _ref(value):
     return value
 
 
-def _report(state, rows, payload, now):
+def _report(state, rows, payload, now, mode="auto"):
     _require(isinstance(payload, dict) and set(payload) <= {"jour", "bilan", "fiches", "isoles", "motif"})
     day, result = _day(payload["jour"]), payload["bilan"]
     first = result == "initial"
     today = now.date().isoformat()
     _require(result in RESULTS and first == (not state), "Relevé initial déjà enregistré ou manquant.")
     _require(day <= today if first else day == today, "Vérifiez le jour du contrôle à Paris.")
-    _require(first or day > (state.get("auto") or state["initial"])[:10], "Ce jour est déjà enregistré.")
+    _require(first or day > cnaps_runs.last_day(state), "Ce jour est déjà enregistré.")
     stamp = day if first else now.isoformat(timespec="minutes")
     records = state.setdefault("records", {})
     isolated = state.setdefault("isolated", [])
@@ -228,18 +233,18 @@ def _report(state, rows, payload, now):
             _require(result in ("partiel", "erreur") and action in ("revoir", "erreur")
                      and len(detail) == 1 and detail[0] in ISSUES)
             part.update(action=action, issue=detail[0])
-    state["initial" if first else "auto"] = stamp
+    state["initial" if first else mode] = stamp
     if checked:
         state["checked"] = stamp
     if sent:
         state["sent"] = stamp
     log = dict(at=stamp, result=result, title=RESULTS[result], detail=ISSUES.get(issue),
-               checked=checked, sent=sent)
+               checked=checked, sent=sent, mode="initial" if first else mode)
     state["log"] = [log] + state.get("log", [])[:6]
     return state
 
 
-def _save(services, revision, payload):
+def _save(services, revision, payload, claim):
     with closing(sqlite3.connect(_path(services), timeout=4)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
@@ -247,11 +252,15 @@ def _save(services, revision, payload):
         rows = _source(services, services.load_sessions()["sessions"])
         if not hmac.compare_digest(_revision(version, rows), revision):
             abort(409, "Le planning ou le suivi a changé. Rechargez la page.")
-        updated = _report(state, rows, payload, _now())
+        now = _now()
+        mode = cnaps_runs.finish(db, now, claim) if version else "initial"
+        updated = _report(state, rows, payload, now, mode)
         db.execute("INSERT INTO reports(snapshot) VALUES (?)", (json.dumps(updated, ensure_ascii=False),))
 
 
 def register(app, services):
+    cnaps_runs.register(app, services, sys.modules[__name__])
+
     @app.route("/sessions/cnaps/releve", methods=["GET", "POST"])
     def cnaps_report():
         if not _can_report(services):
@@ -263,7 +272,8 @@ def register(app, services):
             if not token or not hmac.compare_digest(token.encode(), request.form.get("csrf", "").encode()):
                 abort(403)
             try:
-                _save(services, request.form.get("revision", ""), json.loads(request.form.get("report", "")))
+                _save(services, request.form.get("revision", ""), json.loads(request.form.get("report", "")),
+                      request.form.get("claim", ""))
             except (TypeError, KeyError, ValueError, RecursionError) as exc:
                 message = str(exc) if type(exc) is ValueError and str(exc).endswith(".") else "Format ou contenu du relevé invalide."
                 return render_template("cnaps_report.html", error=message), 400
@@ -274,6 +284,10 @@ def register(app, services):
             return redirect(url_for("sessions_home", cnaps="toutes", _anchor="cnaps"), code=303)
         version, state = _load(services)
         rows = _source(services, services.load_sessions()["sessions"])
+        now = _now()
+        sender = (getattr(services, "BREVO_SENDER_EMAIL", "") or getattr(services, "BREVO_FROM_EMAIL", "")
+                  or getattr(services, "FROM_EMAIL", ""))
         return render_template("cnaps_report.html", revision=_revision(version, rows),
-                               today=_now().date().isoformat(), last=state.get("auto"),
-                               initialized=bool(version), issues=ISSUES)
+                               today=now.date().isoformat(), initialized=bool(version), issues=ISSUES,
+                               run=cnaps_runs.status(_path(services), state, now, include_test=True),
+                               recipient=cnaps_runs.RECIPIENT, sender=sender)

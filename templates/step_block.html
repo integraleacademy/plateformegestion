@@ -4,7 +4,12 @@
      data-done="{{ 'true' if entry.step.done else 'false' }}" data-name="{{ entry.step.name|lower }}">
   <form method="post" action="{{ url_for('toggle_step', sid=s.id) }}#step{{ i }}">
     <input type="hidden" name="index" value="{{ i }}">
-    <button type="submit" aria-pressed="{{ 'true' if entry.step.done else 'false' }}">
+    {% if entry.step.name == prefecture_step_label %}
+      <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+      <input type="hidden" name="revision" value="{{ prefecture_item.revision }}">
+      <input type="hidden" name="action" value="{{ 'reopen' if entry.step.done else 'declare' }}">
+    {% endif %}
+    <button type="submit" aria-pressed="{{ 'true' if entry.step.done else 'false' }}"{% if entry.step.name == prefecture_step_label and (not prefecture_item.active or not prefecture_item.exam) %} disabled{% endif %}>
       <span class="step-mark" aria-hidden="true">{{ '✓' if entry.step.done }}</span>{{ entry.step.name }}
     </button>
   </form>

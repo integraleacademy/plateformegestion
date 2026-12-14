@@ -1,0 +1,75 @@
+{% macro link(view) -%}
+  {{ url_for('sessions_home', formation=formation or none, statut=status, prefecture=view or none, _anchor='prefecture') }}
+{%- endmacro %}
+
+{% macro prefecture_card(item) %}
+  <section class="cn-card" aria-label="Déclaration en préfecture">
+    <div><strong>PRÉFECTURE · {{ item.level }}</strong><span class="cn-badge cn-{{ item.tone }}">{{ item.label }}</span></div>
+    {% if item.exam %}<div><span>Examen le {{ item.exam|datefr }}</span><span>Limite le {{ item.due|datefr }}</span></div>{% endif %}
+    <div><small>{{ item.detail }}</small><a class="cn-ref" href="{{ link('tous') }}-{{ item.sid }}">Voir le suivi →</a></div>
+  </section>
+{% endmacro %}
+
+{% macro actions(item, view) %}
+  {% if item.exam %}
+    <details class="pf-edit">
+      <summary>{{ 'Modifier le suivi' if item.declared else 'Marquer déclaré' }}</summary>
+      <form method="post" action="{{ url_for('prefecture_exam_record', sid=item.sid) }}">
+        <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+        <input type="hidden" name="revision" value="{{ item.revision }}">
+        <input type="hidden" name="statut" value="{{ status }}">
+        <input type="hidden" name="formation" value="{{ formation }}">
+        <input type="hidden" name="view" value="{{ view }}">
+        <label>Date d’envoi (facultative)<input type="date" name="sent_on" value="{{ item.sent_on or '' }}" max="{{ prefecture.today }}"></label>
+        <button type="submit" class="primary" name="action" value="declare">{{ 'Enregistrer la date' if item.declared else 'Confirmer la déclaration' }}</button>
+        {% if item.declared %}<button type="submit" class="secondary" name="action" value="reopen" formnovalidate>Remettre à déclarer</button>{% endif %}
+      </form>
+    </details>
+  {% else %}<a class="cn-ref" href="{{ url_for('session_detail', sid=item.sid) }}">Vérifier le planning →</a>{% endif %}
+{% endmacro %}
+
+{% macro prefecture_panel(data) %}
+  {% set view = request.args.get('prefecture','') %}
+  {% set expanded = view in ('tous','declares','a-declarer') %}
+  <section class="cn-panel pf-panel" id="prefecture" aria-labelledby="prefecture-title">
+    <div class="cn-top">
+      <div class="cn-wrap">
+        <span class="cn-symbol" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-6 10 6H2ZM5 12v5m5-5v5m4-5v5m5-5v5M2 21h20"/></svg></span>
+        <div><h2 id="prefecture-title">Déclarations en préfecture</h2><small>Examens SSIAP 1, 2 et 3 · Parcours AFC compris · Au moins 2 mois avant l’examen</small></div>
+      </div>
+      <nav class="cn-wrap" aria-label="Filtrer les examens SSIAP">
+        {% for key,n,label,tone in [('tous',data.rows|length,'examens' if data.rows|length != 1 else 'examen','all'),('declares',data.declared,'déclarés' if data.declared != 1 else 'déclaré','ok'),('a-declarer',data.pending,'à déclarer','bad' if data.overdue else 'warn')] %}
+          <a class="cn-filter cn-{{ tone }}" href="{{ link(key) }}" {% if view == key %}aria-current="true"{% endif %}><strong>{{ n }}</strong> {{ label }}</a>
+        {% endfor %}
+        <a class="cn-toggle" href="{{ link('' if expanded else 'tous') }}">{{ 'Réduire ↑' if expanded else 'Voir le détail ↓' }}</a>
+      </nav>
+    </div>
+    {% if data.nearest %}
+      {% set next = data.nearest %}
+      <a class="cn-dates pf-next" href="{{ link('a-declarer') }}">
+        <span>{{ 'Première échéance dépassée' if data.overdue else 'Prochaine échéance' }} <strong>{{ next.due|datefr }}</strong></span>
+        <span>{{ next.level }} · Examen du {{ next.exam|datefr }}</span>
+        <span class="cn-badge cn-{{ next.tone }}">{{ next.detail }}</span>
+        {% if data.overdue %}<strong>{{ data.overdue }} en retard</strong>{% endif %}
+      </a>
+    {% endif %}
+    {% if expanded %}
+      <div class="cn-body">
+        <p class="cn-legend">Le suivi est interne. Enregistrer une déclaration ne transmet rien à la préfecture. Si la date de l’examen change, la déclaration est à reconfirmer.</p>
+        <table aria-label="Déclarations des examens SSIAP">
+          <thead><tr><th>Session</th><th>Examen et date limite</th><th>État de la déclaration</th><th>Suivi interne</th></tr></thead>
+          <tbody>
+          {% for item in data.rows if view == 'tous' or (item.declared and view == 'declares') or (not item.declared and view == 'a-declarer') %}
+            <tr id="prefecture-{{ item.sid }}"{% if item.tone in ('warn','bad') %} class="cn-pending"{% endif %}>
+              <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail', sid=item.sid) }}">{{ item.name }} →</a>{% if item.name != item.level %}<small>{{ item.level }}</small>{% endif %}</th>
+              <td>{% if item.exam %}Examen le <strong>{{ item.exam|datefr }}</strong><small>À déclarer au plus tard le <strong>{{ item.due|datefr }}</strong></small>{% else %}Date à renseigner{% endif %}</td>
+              <td><span class="cn-badge cn-{{ item.tone }}">{{ item.label }}</span><small>{{ item.detail }}</small>{% if item.previous %}<small>Examen précédemment déclaré pour le {{ item.previous|datefr }}</small>{% endif %}</td>
+              <td>{{ actions(item, view) }}</td>
+            </tr>
+          {% else %}<tr><td colspan="4">Aucun examen pour cette sélection.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </section>
+{% endmacro %}

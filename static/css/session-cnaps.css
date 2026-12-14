@@ -60,3 +60,23 @@ a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
   .cn-mobile { display:inline; font-weight:650 }
 }
 .cn-ref .icon { width:13px; height:13px; vertical-align:-1px }
+.pf-panel .cn-symbol { background:#294863; color:#fff }
+.pf-next:hover { background:#f6f9fc }
+.pf-panel tr { scroll-margin-top:16px }
+.pf-panel .pf-edit { padding:0; border:0 }
+.pf-edit summary { display:inline-block; background:#edf3fb; color:#214b73; padding:8px 13px; border-radius:9px; font-size:.9rem }
+.pf-edit summary::-webkit-details-marker { display:none }
+.pf-edit summary:hover { background:#dcebf8 }
+.pf-edit form { display:grid; gap:8px; justify-items:start }
+.pf-edit label { display:grid; gap:4px; font-size:.85rem; max-width:100% }
+.pf-edit input { border:1px solid #9aabba; border-radius:7px; padding:5px 8px; max-width:100%; min-width:0 }
+.pf-edit button { min-height:36px; font-size:.86rem; padding:6px 10px }
+.cn-manual { display:flex; align-items:center; flex-wrap:wrap; gap:9px 16px; padding:2px 18px 14px; color:var(--muted) }
+.cn-manual .primary { font-size:.94rem; min-height:40px }
+.cn-manual .primary:disabled { background:#e9eef2; color:#4b6170; border:1px solid #d4dfe8; cursor:not-allowed }
+.cn-manual [role=status] { flex:1 1 260px }
+@media(max-width:600px) {
+  .cn-manual { padding:2px 12px 12px }
+  .cn-manual form, .cn-manual button { width:100% }
+}
+.pf-next .cn-badge { justify-self:start; justify-content:start }

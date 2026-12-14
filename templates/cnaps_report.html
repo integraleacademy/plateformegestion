@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relevé CNAPS · Intégrale Academy</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='2') }}">
 </head><body>
 <main class="cn-form">
   <a class="cn-ref" href="{{ url_for('sessions_home', cnaps='toutes', _anchor='cnaps') }}">← Suivi CNAPS</a>
@@ -12,9 +12,44 @@
   {% else %}
   <p>Administration · {{ today|datefr }} (Paris) · {{ 'Passage quotidien' if initialized else 'Initialisation' }}</p>
   <p>Seul le suivi interne sera mis à jour. Aucun envoi au CNAPS et aucune modification du planning.</p>
-  {% if last and last[:10] == today %}<p class="cn-note">Le passage du jour est déjà enregistré.</p>
+  {% if initialized and not claim %}
+    {% if run.done %}<p class="cn-note">Le passage du jour est déjà enregistré.</p>
+    {% elif run.job.status == 'running' %}<p class="cn-note">Passage déjà pris en charge.</p>
+    {% else %}
+      {% if run.job.ref %}<p>Demande manuelle du {{ today|datefr }} · Référence <strong>{{ run.job.ref }}</strong></p>
+      {% else %}<p>Aucune demande manuelle pour le moment.</p>{% endif %}
+      <form method="post" action="{{ url_for('cnaps_passage') }}">
+        <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+        <input type="hidden" name="day" value="{{ today }}">
+        <input type="hidden" name="ref" value="{{ run.job.ref or '' }}">
+        <p>Réservé au traitement de la synchronisation. Cette action réserve l’unique passage de la journée.</p>
+        <button class="secondary" type="submit" name="action" value="claim">Prendre en charge le passage du jour</button>
+      </form>
+    {% endif %}
+    <h2>Vérification du relais</h2>
+    <p>Expéditeur configuré · {{ sender }}<br>Destinataire · {{ recipient }}</p>
+    {% if run.test %}
+      <p>Test du {{ run.test.requested[:10]|datefr }} · Référence <strong>{{ run.test.ref }}</strong></p>
+      {% if run.test.status == 'received' %}<p>Réception du test confirmée à {{ run.test.finished[11:16] }}.</p>
+      {% elif run.test.status == 'send_failed' %}<p>Envoi non confirmé. Aucune nouvelle tentative automatique.</p>
+      {% else %}<p>Signal de test émis. Réception à confirmer.</p>{% endif %}
+    {% endif %}
+    {% if run.test.status != 'received' %}
+      <form method="post" action="{{ url_for('cnaps_passage') }}">
+        <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+        <input type="hidden" name="day" value="{{ today }}">
+        {% if run.test %}
+          <input type="hidden" name="ref" value="{{ run.test.ref }}">
+          <button type="submit" name="action" value="ack" class="secondary">Confirmer la réception du test</button>
+        {% else %}
+          <button type="submit" name="action" value="test" class="secondary">Envoyer un unique test sans accès au CNAPS</button>
+        {% endif %}
+      </form>
+    {% endif %}
   {% else %}
-  <form method="post">
+  {% if claim %}<p role="status">Passage réservé. Gardez cette page ouverte jusqu’au bilan.</p>{% endif %}
+  <form method="post" action="{{ url_for('cnaps_report') }}">
+    {% if claim %}<input type="hidden" name="claim" value="{{ claim }}">{% endif %}
     <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
     <input type="hidden" name="revision" value="{{ revision }}">
     <label for="report">Relevé au format JSON</label>

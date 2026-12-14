@@ -49,7 +49,7 @@ from services.session_storage import (
     SessionStorageError, SessionStorageConflict, load_session_store,
     save_session_store, storage_diagnostics,
 )
-from services import cnaps_tracking, jury_exams, jury_schedules, jury_workflow, session_catalogue
+from services import cnaps_tracking, jury_exams, jury_schedules, jury_workflow, prefecture_exams, session_catalogue
 from services.session_location import training_location, update_training_location
 from services.aps_day_distribution import grouped_day_minutes
 from services.afc_sst_planning import group_afc_sst_days, validate_afc_sst_days, is_afc_sst_slot
@@ -6433,7 +6433,7 @@ def find_session(data, sid):
 def steps_rules_for_formation(formation):
     if formation in ("APS", "A3P", "DIRIGEANT", "AFC_APS_SSIAP"):
         rules = APS_A3P_STEPS
-    elif formation == "SSIAP":
+    elif formation in ("SSIAP", "SSIAP1", "SSIAP2", "SSIAP3"):
         rules = SSIAP_STEPS
     elif formation == "GENERAL":
         rules = GENERAL_STEPS
@@ -6463,6 +6463,8 @@ def sync_steps(session):
     for rule in rules:
         name = rule["name"]
         old = existing_by_name.get(name)
+        if name == prefecture_exams.LABEL and old is None:
+            old = existing_by_name.get(prefecture_exams.OLD_LABEL)
 
         # ✅ on conserve l'état existant si présent
         new_steps.append({
@@ -6471,6 +6473,9 @@ def sync_steps(session):
             "done_at": old.get("done_at") if old else None,
             "custom_date": old.get("custom_date") if old else None
         })
+
+        if name == prefecture_exams.LABEL:
+            prefecture_exams.apply_to_step(sys.modules[__name__], session, new_steps[-1])
 
     session["steps"] = new_steps
 
@@ -6535,6 +6540,7 @@ APS_A3P_STEPS = [
     {"name": "Récupérer paiement logement", "relative_to": "start", "offset_type": "after", "days": 0, "formations": ["A3P"]},
     {"name":"Préparation planning de ménage", "relative_to":"start", "offset_type":"before", "days":2, "formations": ["A3P"]},
     {"name":"Créer groupe Whatsapp", "relative_to":"start", "offset_type":"before", "days":7},
+    {**prefecture_exams.RULE, "formations": ["AFC_APS_SSIAP"]},
 ]
 
 SSIAP_STEPS = [
@@ -6547,7 +6553,7 @@ SSIAP_STEPS = [
     {"name": "Le contrat d'intervention formateur a été signé et imprimé (5 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 5},
     {"name": "Le nombre de candidats est de 12 maximum (2 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 2},
     {"name": "La préfecture a été avisée de l'ouverture de la session 2 mois avant le démarrage (65 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 65},
-    {"name": "La préfecture a été avisée de la date d'examen 2 mois avant le démarrage (65 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 65},
+    prefecture_exams.RULE,
     {"name": "Les convocations en formation ont été envoyées aux candidats (15 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 15},
     {"name": "Le test de français a été envoyé à tous les candidats (7 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 7},
 
@@ -6693,6 +6699,8 @@ def parse_date(date_str):
 
 def deadline_for(step_index, session):
     rule = _rule_for(session["formation"], step_index)
+    if rule and rule["name"] == prefecture_exams.LABEL:
+        return prefecture_exams.deadline(prefecture_exams.target(sys.modules[__name__], session)[1])
 
     # ✅ Si cette étape a une date personnalisée enregistrée dans la session → priorité
     custom_date = session["steps"][step_index].get("custom_date")
@@ -6721,6 +6729,8 @@ def status_for_step(step_index, session, now=None):
     if dl is None:
         return ("n/a", None)
     step = session["steps"][step_index]
+    if step.get("name") in (prefecture_exams.LABEL, prefecture_exams.OLD_LABEL):
+        prefecture_exams.apply_to_step(sys.modules[__name__], session, step)
     if step["done"]:
         return ("done", dl)
 
@@ -7722,6 +7732,7 @@ def sessions_home():
     return render_template(
         "sessions.html", title="Sessions de formation", sessions=rows,
         cnaps=cnaps_tracking.overview(sys.modules[__name__], sessions),
+        prefecture=prefecture_exams.overview(sys.modules[__name__], sessions),
         formations=formation_labels, formation=formation, status=status,
         status_labels=SESSION_STATUS_FILTERS, counts=counts, next_id=next_id,
         recap=recap, total_late=total_late, total_today=total_today,
@@ -7902,6 +7913,7 @@ def session_detail(sid):
     return render_template(
         "session_detail.html",
         title=f"{session['formation']} — Détail",
+        prefecture_item=prefecture_exams.describe(sys.modules[__name__], session, prefecture_exams.today()),
         s=session,
         ft_roster_enabled=bool(os.environ.get("AFC_ATTENDANCE_SYNC_TOKEN", "").strip()),
         jury_link_csrf=jury_link_nonce(),
@@ -8341,6 +8353,8 @@ def edit_session(sid):
     if not session:
         abort(404)
     if request.method == "POST":
+        if prefecture_exams.target(sys.modules[__name__], session)[0]:
+            sync_steps(session)
         before = session.copy()
         previous = session_catalogue.identity(sys.modules[__name__], session)
         session["date_debut"] = request.form.get("date_debut","").strip()
@@ -8368,9 +8382,13 @@ def toggle_step(sid):
     if not session or idx<0 or idx>=len(session["steps"]):
         abort(400)
     step = session["steps"][idx]
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    step["done"] = not step["done"]
-    step["done_at"] = now if step["done"] else None
+    if step.get("name") in (prefecture_exams.LABEL, prefecture_exams.OLD_LABEL):
+        prefecture_exams.check_csrf()
+        prefecture_exams.record(sys.modules[__name__], session, request.form.get("action"), request.form.get("revision"))
+    else:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        step["done"] = not step["done"]
+        step["done_at"] = now if step["done"] else None
     auto_archive_if_all_done(session)
     save_sessions(data)
     return redirect(url_for("session_detail", sid=sid) + f"#step{idx}")
@@ -14213,6 +14231,7 @@ except Exception:
 jury_workflow.register(app, sys.modules[__name__])
 jury_schedules.register(app, sys.modules[__name__])
 cnaps_tracking.register(app, sys.modules[__name__])
+prefecture_exams.register(app, sys.modules[__name__])
 
 # Start only after saved-planning migrations have completed.
 start_sst_certificate_reminder_scheduler()

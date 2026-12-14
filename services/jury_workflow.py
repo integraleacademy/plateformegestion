@@ -427,6 +427,12 @@ def start(app, services):
         app.extensions['jury_worker'] = (pid, thread)
 
 
+def check_admin_nonce():
+    csrf = session.get('jury_link_nonce') or ''
+    if not csrf or not hmac.compare_digest(csrf.encode(), (request.form.get('csrf') or '').encode()):
+        abort(403)
+
+
 def register(app, services):
     probe_lock = threading.Lock()
     probe = {'checked': float('-inf'), 'ready': False}
@@ -561,11 +567,6 @@ def register(app, services):
         return render_template('jury_response.html', title='Réponse jury', choosing=choosing, session=row, jury=member,
                                response=member['status'] if already else response, already_responded=already), 200, {
                                    'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
-
-    def check_admin_nonce():
-        csrf = session.get('jury_link_nonce') or ''
-        if not csrf or not hmac.compare_digest(csrf.encode(), (request.form.get('csrf') or '').encode()):
-            abort(403)
 
     def identity_for(data, sid, jid):
         training = training_for(data, sid)

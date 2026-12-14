@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plannings des jurys · Intégrale Academy</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/favicongsessions.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/jury-schedules.css') }}">
+  <script defer src="{{ url_for('static', filename='js/jury-directory.js') }}"></script>
+</head>
+<body class="directory">
+{% macro icon(id) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='img/sessions-icons.svg', v='jury') }}#{{ id }}"></use></svg>{% endmacro %}
+<header class="masthead">
+  <div class="frame masthead-inner">
+    <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='img/logo-integrale.png') }}" alt="" width="37" height="37"><span>Intégrale <b>Academy</b></span></a>
+    <span class="nav-divider"></span><span class="workspace-name">Espace de gestion</span>
+    <a class="room-link" href="{{ url_for('sessions_home') }}">{{ icon('calendar') }} Sessions</a>
+  </div>
+</header>
+<main class="frame">
+  <nav class="breadcrumbs" aria-label="Fil d’Ariane"><a href="{{ url_for('sessions_home') }}">Sessions</a>{{ icon('chevron') }}<span>Plannings des jurys</span></nav>
+  <section class="hero">
+    <span class="eyebrow">Examens</span>
+    <h1>Plannings des jurys</h1>
+    <p>Copiez le lien personnel d’un juré pour lui transmettre ses prochaines dates. Le même lien reste à jour.</p>
+  </section>
+  <div class="directory-tools">
+    <label class="search">{{ icon('users') }}<input type="search" id="search" aria-label="Rechercher un juré" placeholder="Rechercher par nom ou e-mail" autocomplete="off"></label>
+    <label class="only"><input type="checkbox" id="scheduled"> Avec un examen à venir</label>
+    <span id="results" role="status">{{ people|length }} juré{{ 's' if people|length > 1 }}</span>
+  </div>
+  <div class="directory-list" data-csrf="{{ csrf }}">
+    {% for p in people %}
+    <article data-person data-url="{{ url_for('jury_schedules.link', key=p.key) }}" data-version="{{ versions.get(p.key, '') }}" data-scheduled="{{ 1 if p.events else 0 }}" aria-labelledby="name-{{ loop.index }}">
+      <div class="person">
+        <span class="initials" aria-hidden="true">{{ p.name[0]|upper }}</span>
+        <div><h2 id="name-{{ loop.index }}">{{ p.name }}</h2><p>{{ p.email or 'E-mail non renseigné' }}</p></div>
+      </div>
+      <div class="next-date">
+        {% if p.events %}
+          {% set first = p.events[0] %}
+          <strong>{{ p.events|length }} examen{{ 's' if p.events|length > 1 }} à venir</strong>
+          <p>{{ first.day|datefr if first.day else 'Date à préciser' }} · {{ first.label }}{{ ' · AFC' if first.afc }}</p>
+        {% else %}
+          <p>Aucun examen à venir</p>
+        {% endif %}
+      </div>
+      <div class="actions">
+        <a class="secondary" target="_blank" rel="noopener noreferrer" href="{{ url_for('jury_schedules.preview', key=p.key) }}" aria-label="Voir le planning de {{ p.name }} dans un nouvel onglet">Voir {{ icon('external') }}</a>
+        <button type="button" class="primary" data-copy aria-label="Copier le lien de {{ p.name }}"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/></svg><span>Copier le lien</span></button>
+        <button type="button" class="revoke" data-revoke {% if p.key not in versions %}hidden{% endif %} aria-label="Désactiver le lien de {{ p.name }}">Désactiver le lien</button>
+      </div>
+      <p class="feedback" role="status"></p>
+      <input class="manual" type="text" aria-label="Lien personnel à copier manuellement" readonly hidden>
+    </article>
+    {% endfor %}
+    <p id="no-results" {% if people %}hidden{% endif %}>{{ 'Aucun juré ne correspond à la recherche.' if people else 'Ajoutez un membre du jury depuis la fiche d’une session pour retrouver son planning ici.' }}</p>
+  </div>
+  <p class="privacy-note">{{ icon('shield') }}<span>Toute personne qui possède un lien peut consulter le planning correspondant sans se connecter. Transmettez-le uniquement au juré concerné.</span></p>
+  <noscript>Activez JavaScript pour copier et désactiver les liens.</noscript>
+</main>
+<dialog id="revoke" aria-labelledby="revoke-title">
+  <form method="dialog" class="dialog-form">
+    <header><h2 id="revoke-title">Désactiver le lien de <span></span> ?</h2></header>
+    <p>Le lien actuel cessera de fonctionner. Les invitations et les réponses seront conservées. Vous pourrez ensuite copier un nouveau lien.</p>
+    <footer><button class="secondary" value="cancel" autofocus>Annuler</button><button class="primary danger" value="confirm">Désactiver</button></footer>
+  </form>
+</dialog>
+</body>
+</html>

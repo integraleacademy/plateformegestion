@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>Mon planning de jury · Intégrale Academy</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/logo-integrale.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/jury-schedules.css') }}">
+  <script defer src="{{ url_for('static', filename='js/jury-schedule.js') }}"></script>
+</head>
+<body class="schedule">
+  <header class="topbar">
+    <div class="wrap">
+      <img src="{{ url_for('static', filename='img/logo-integrale.png') }}" alt="" width="36" height="36">
+      <span>Intégrale <b>Academy</b></span>
+      <button type="button" id="print" {% if not preview %}hidden{% endif %}>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M17 11h1"/><path d="M6 14h12v7H6z"/></svg>Imprimer
+      </button>
+    </div>
+  </header>
+  <main class="wrap" id="planning" {% if not preview %}data-shared aria-live="polite"{% endif %}>
+    {% if preview %}
+      <p class="preview-note">Aperçu réservé à l’équipe. Pour partager ce planning, utilisez « Copier le lien » dans <a href="{{ url_for('jury_schedules.directory') }}">Plannings des jurys</a>.</p>
+      {% include 'jury_dates.html' %}
+    {% else %}
+      <p class="info" id="loading">Chargement du planning…</p>
+      <noscript>Activez JavaScript pour consulter votre planning personnel.</noscript>
+    {% endif %}
+  </main>
+  <footer class="wrap">Intégrale Academy <span>·</span> Espace jury</footer>
+</body>
+</html>

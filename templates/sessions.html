@@ -54,6 +54,7 @@
     </div>
     <div class="hero-actions">
       <button class="primary" type="button" id="openModal">{{ icon('plus') }} Nouvelle session</button>
+      <a class="distribution-shortcut" href="{{ url_for('jury_schedules.directory') }}">{{ icon('users') }} Plannings des jurys</a>
       <a class="distribution-shortcut" href="{{ url_for('sessions_home', statut='toutes', _anchor='catalogue') }}">{{ icon('grid') }} Diffusion des sessions</a>
     </div>
   </section>

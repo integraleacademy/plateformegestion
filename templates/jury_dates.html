@@ -1,0 +1,41 @@
+{% macro icon(id) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='img/sessions-icons.svg') }}#{{ id }}"></use></svg>{% endmacro %}
+<section class="welcome">
+  <p>{{ icon('award') }} Mon planning de jury</p>
+  <h1>{{ name }}</h1>
+  <span>Consulté le {{ updated.strftime('%d/%m/%Y à %H:%M') }} · Heure de Paris</span>
+</section>
+<div class="dates-title"><h2>Mes prochains examens</h2><span>{{ events|length }}</span></div>
+{% if events %}
+<ol class="dates">
+{% for event in events %}
+  <li>
+    {% if event.day %}
+    <time datetime="{{ event.day }}">
+      <span class="day">{{ event.weekday }}</span>
+      <strong>{{ event.number }} {{ event.month }}</strong>
+      <span class="year">{{ event.year }}</span>
+    </time>
+    {% else %}<div class="unknown">Date à préciser</div>{% endif %}
+    <div class="exam">
+      <div class="exam-heading">
+        <h3>{{ event.label }}{% if event.afc %} · AFC France Travail{% endif %}</h3>
+        {% if event.today %}<span class="today">Aujourd’hui</span>{% endif %}
+      </div>
+      {% if event.hours %}<p>{{ icon('clock') }}<span>{{ event.hours }}</span></p>{% endif %}
+      {% if event.venue %}<p>{{ icon('pin') }}<span>{{ event.venue }}</span></p>{% endif %}
+    </div>
+    {% if event.state == 'confirmed' %}<span class="state confirmed">{{ icon('check') }} Présence confirmée</span>
+    {% elif event.state == 'waiting' %}<span class="state waiting">{{ icon('clock') }} Réponse attendue</span>
+    {% else %}<span class="state planned">{{ icon('calendar') }} Prévisionnel</span>{% endif %}
+  </li>
+{% endfor %}
+</ol>
+{% else %}
+<p class="info">Aucun examen n’est prévu pour vous pour le moment. Vos prochaines dates apparaîtront ici.</p>
+{% endif %}
+<aside>
+  {% if events|selectattr('state','equalto','waiting')|list %}
+  <p>Pour confirmer votre présence ou signaler une indisponibilité, utilisez le lien reçu dans votre invitation.</p>
+  {% endif %}
+  <p>{{ icon('shield') }}<span>Ce lien est personnel. Conservez-le pour retrouver votre planning à jour et ne le transmettez pas.</span></p>
+</aside>

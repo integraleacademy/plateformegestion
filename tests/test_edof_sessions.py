@@ -192,3 +192,37 @@ def test_partial_summary_excludes_undated_references_from_actions(site):
     data["history"][0]["code"] = "catalogue_unavailable"
     html = client.get("/sessions/edof?statut=a-venir").json["html"]
     assert "sans dates exploitables" not in html and "COURSE" not in html and not issued
+
+
+def test_catalogue_refresh_keeps_last_results_but_no_write_access(site):
+    client, data, _, _ = site
+    for code in ("queued","running","catalogue_unavailable"):
+        data["history"].insert(0,dict(code=code,operation="check",at=time.time(),message="Lecture en cours"))
+        card = result(data)["demo.base"]
+        assert card["tone"]=="ok" and not card["operations"]
+        html = client.get("/sessions/edof?statut=a-venir").json["html"]
+        assert 'data-ed-filter="ok"' in html and "Contrôle en cours</span>" not in html
+        assert 'Résultats du dernier contrôle affichés' in html
+        assert re.search(r'data-ed-direct="delete"\s+disabled',html)
+        assert 'data-ed-confirm="delete"' not in html
+    data["history"].insert(0,dict(code="catalogue_uncertain",operation="delete"))
+    assert result(data)["demo.base"]["tone"]!="ok"
+    data["history"].pop(0)
+    data["checked"]-=86401
+    assert result(data)["demo.base"]["tone"]!="ok"
+
+
+def test_direct_controls_target_the_right_session_in_table_and_cards(site):
+    client,data,_,issued=site
+    data["rows"][0].update(state="",registration="")
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "Statut non précisé" not in html
+    for slot in ("demo.base","demo.sst"):
+        assert html.count(f'data-ed-check data-ed-slot="{slot}"') == 2
+        for op in ("update","delete"):
+            assert html.count(f'data-ed-manage="{slot}" data-ed-direct="{op}"') == 2
+    data["rows"][0]["start"]="2099-01-08"
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert 'data-ed-manage="demo.base" data-ed-direct="delete"' not in html
+    assert 'data-ed-manage="demo.base" data-ed-direct="link"' in html
+    assert not issued

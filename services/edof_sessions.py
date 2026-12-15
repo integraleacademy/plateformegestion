@@ -143,10 +143,16 @@ def compare(planning, data, links, now):
                 if len(items) == 1 and counts[items[0]["key"]] == 1 and items[0]["city"]}
     last = next(iter(data["history"]), {})
     busy = last.get("code") in ("queued","running")
-    verified = last.get("code") in ("catalogue_ready","catalogue_partial","catalogue_confirmed")
+    successes = ("catalogue_ready","catalogue_partial","catalogue_confirmed")
+    verified = last.get("code") in successes
+    # Keep the last reading visible while a new one runs. Never reopen
+    # write controls until the latest verification itself has finished.
+    previous = next((event for event in data["history"] if event.get("operation") not in ("check","validate")
+                     or event.get("code") in successes),{})
+    showing_previous = not verified and previous.get("code") in successes
     checked = data.get("checked") or 0
     fresh = verified and checked >= now - 1800
-    current = verified and checked >= now - 86400
+    current = (verified or showing_previous) and checked >= now - 86400
     output = {}
     for slot, local in planning.items():
         candidates, selected = sources[slot], proposals[slot]
@@ -195,7 +201,7 @@ def compare(planning, data, links, now):
                             revision=revision(local,data["version"]), operations=operations)
     undated = [row for row in data["rows"] if not (row["start"] and row["end"])]
     return dict(items_by_slot=output, busy=busy, fresh=fresh, current=current, online=data["online"],
-                undated=undated, dated_count=len(data["rows"])-len(undated),
+                undated=undated, dated_count=len(data["rows"])-len(undated), previous_read=current and showing_previous,
                 history=data["history"], last=last, complete=data.get("complete"), checked=checked)
 
 

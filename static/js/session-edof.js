@@ -135,7 +135,7 @@
           dialog.replaceChildren(template.content.cloneNode(true));
           dialog.showModal();
         }
-      } else {
+      } else if (!submit.hasAttribute('data-ed-slot')) {
         panel.scrollIntoView({block:'nearest'});
       }
     }
@@ -168,6 +168,16 @@
       if (!template) return;
       dialog.replaceChildren(template.content.cloneNode(true));
       dialog.showModal();
+      const action = button.dataset.edDirect;
+      if (action === 'link') {
+        const details = dialog.querySelector('.ed-link');
+        if (details) {
+          details.open = true;
+          details.querySelector('select')?.focus();
+        }
+      } else if (action) {
+        dialog.querySelector(`[data-ed-choose="${action}"]`)?.click();
+      }
     }
     if (button.hasAttribute('data-ed-dismiss')) dialog.close();
     if (button.hasAttribute('data-ed-choose') || button.hasAttribute('data-ed-back')) {

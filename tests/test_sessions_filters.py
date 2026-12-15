@@ -57,6 +57,27 @@ def test_status_then_course_link_preserves_status_and_shows_empty_result(dashboa
     assert 'Effacer les filtres' in empty
 
 
+def test_sync_tab_groups_followups_and_keeps_card_links_and_permissions(dashboard, monkeypatch):
+    monkeypatch.setattr(app, "ADMIN_USER", "owner")
+    url = "/sessions?formation=A3P&statut=a-venir&cnaps=toutes"
+    restricted = dashboard.get(url).get_data(as_text=True)
+    assert 'href="#synchronisations"' in restricted
+    assert 'id="edof"' not in restricted and 'id="ed-dialog"' not in restricted
+
+    with dashboard.session_transaction() as auth:
+        auth["admin_email"] = "owner"
+    page = dashboard.get(url).get_data(as_text=True)
+    navigation, views = page.split('<div id="synchronisations"', 1)
+    sync, listing = views.split('<div id="session-list"', 1)
+    assert 'href="#selection-sessions" aria-controls="session-list"' in navigation
+    assert 'href="#synchronisations" aria-controls="synchronisations"' in navigation
+    assert re.findall(r'<section class="cn-panel[^"]*" id="([^"]+)"', sync) == ["cnaps", "edof", "prefecture"]
+    assert 'id="cn-future"' in sync and 'id="catalogue"' not in sync
+    assert 'formation=A3P&amp;statut=a-venir&amp;cnaps=toutes#cn-future' in listing
+    assert 'data-ed-card="future"' in listing
+    assert 'id="ed-dialog"' in listing.split('</main>', 1)[1]
+
+
 def test_dashboard_opens_on_current_sessions_and_links_to_all(dashboard):
     html = dashboard.get("/sessions").get_data(as_text=True)
     assert 'id="global-default-zoom"' not in html

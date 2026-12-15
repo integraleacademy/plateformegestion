@@ -21,8 +21,9 @@
     }, delay);
   }
 
-  function notice(msg) {
-    const destination = dialog.open ? dialog.querySelector('[role=alert]') : feedback;
+  function notice(msg, source) {
+    const destination = dialog.open ? dialog.querySelector('[role=alert]')
+      : source?.closest('.ed-card')?.querySelector('[role=status]') || feedback;
     destination.textContent = msg || '';
     destination.hidden = !msg;
   }
@@ -127,7 +128,7 @@
   async function send(fields, submit) {
     if (sending) return;
     if (loading) {
-      notice('Actualisation en cours. Réessaie dans un instant.');
+      notice('Actualisation en cours. Réessaie dans un instant.', submit);
       return;
     }
     sending = true;
@@ -136,13 +137,13 @@
     submit.disabled = true;
     const original = submit.textContent;
     submit.textContent = 'Transmission…';
-    notice('');
+    notice('', submit);
     let result;
     try {
       result = await fetchResult({method:'POST',body:fields});
       if (dialog.open) dialog.close();
     } catch (error) {
-      notice(error.message || 'La demande reste à vérifier dans l’historique.');
+      notice(error.message || 'La demande reste à vérifier dans l’historique.', submit);
       scheduleRead(30000);
       if (['create','delete','update','open','close'].includes(fields.get('operation'))) {
         submit.textContent = 'Vérifier avant un nouvel envoi';

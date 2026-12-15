@@ -191,13 +191,14 @@
 {% for sid, group in rows|groupby('sid') %}
   <template data-ed-source="{{ sid }}">
     <section class="cn-card ed-card" aria-label="Intégrale EDOF">
-      <div><strong>INTÉGRALE EDOF</strong><a class="cn-ref" href="#edof" data-ed-show="{{ group[0].formation }}">Voir le suivi ↑</a></div>
+      <div><strong>INTÉGRALE EDOF</strong><a class="cn-ref" href="#edof" data-ed-show="{{ group[0].formation }}">Voir le suivi →</a></div>
       {% for r in group %}
         <div class="ed-variant"><span>{{ r.label }}</span>{{ badge(r) }}</div>
         {% if r.remote %}<small>{{ r.remote.ref }} · {{ period(r.remote.start,r.remote.end) }}{{ edof_info(r.remote) }}</small>{% endif %}
         {{ manage(r) }}
       {% endfor %}
       {% if view.checked %}<small>Contrôle du {{ stamp(view.checked) }}{% if view.previous_read %} · Résultats précédents{% endif %}</small>{% endif %}
+      <p class="cn-note" role="status" hidden></p>
     </section>
   </template>
 {% endfor %}

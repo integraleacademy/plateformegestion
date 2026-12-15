@@ -1,3 +1,29 @@
+// The dashboard, links from individual cards and form redirects use the same fragments.
+function showSessionView() {
+  const sync = document.getElementById('synchronisations');
+  const list = document.getElementById('session-list');
+  const params = new URLSearchParams(location.search);
+  const filter = ['cnaps', 'prefecture'].find(key => params.has(key));
+  const target = document.getElementById(location.hash.slice(1)) || document.getElementById(filter || '');
+  const showSync = sync.contains(target);
+  const selected = showSync ? sync : list;
+  const revealTarget = selected.hidden && selected.contains(target);
+  sync.hidden = !showSync;
+  list.hidden = showSync;
+  for (const link of document.querySelectorAll('.session-tabs a')) {
+    if (link.getAttribute('aria-controls') === selected.id) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+  for (const link of document.querySelectorAll('.metrics a')) {
+    link.hash = showSync ? 'synchronisations' : 'selection-sessions';
+  }
+  // The browser could not scroll to the fragment while its view was hidden.
+  if (revealTarget || (showSync && !location.hash)) target.scrollIntoView({block:'start'});
+}
+showSessionView();
+window.addEventListener('hashchange', showSessionView);
+window.addEventListener('pageshow', event => { if (event.persisted) showSessionView(); });
+
 const creation = document.getElementById('sessionModal');
 const form = creation.querySelector('form');
 const fields = form.elements;

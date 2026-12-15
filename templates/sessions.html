@@ -8,14 +8,14 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-visuals.css', v='cartes-20261126') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-dialogs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-distribution.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='cartes-20261126') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='onglets-20261215') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='2') }}">
+  <script defer src="{{ url_for('static', filename='js/sessions.js', v='onglets-20261215') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='1') }}"></script>
   {% if edof_access %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='7') }}">
-  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='7') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='8') }}"></script>
   {% endif %}
-  <script defer src="{{ url_for('static', filename='js/sessions.js', v='cartes-20261126') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
 </head>
 <body>
@@ -80,6 +80,15 @@
     {% endfor %}
   </nav>
 
+  <nav class="session-tabs" aria-label="Vues des sessions">
+    <a href="#selection-sessions" aria-controls="session-list" aria-current="location">{{ icon('calendar') }} Sessions</a>
+    <a href="#synchronisations" aria-controls="synchronisations">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg>
+      Synchronisations
+    </a>
+  </nav>
+
+  <div id="synchronisations">
   {{ cnaps_panel(cnaps) }}
   {% if edof_access %}
     <section class="cn-panel ed-panel" id="edof" aria-label="Intégrale EDOF" data-url="{{ url_for('edof_sessions', statut=status) }}" data-csrf="{{ session_location_csrf() }}">
@@ -96,10 +105,11 @@
       <p class="cn-note" id="ed-feedback" role="status" hidden></p>
       <noscript>Active JavaScript pour consulter le suivi et gérer les fiches du catalogue.</noscript>
     </section>
-    <dialog id="ed-dialog" class="session-dialog" aria-labelledby="ed-dialog-title"></dialog>
   {% endif %}
   {{ prefecture_panel(prefecture) }}
+  </div>
 
+  <div id="session-list">
   <section class="filters" aria-labelledby="filter-title">
     <h2 id="filter-title">{{ icon('filter') }} Formation</h2>
     <nav class="chips" aria-label="Filtrer par formation">
@@ -189,9 +199,13 @@
         {% if formation or status != 'toutes' %}<a class="text-link" href="{{ dashboard_url('', 'toutes') }}">Afficher toutes les sessions {{ icon('arrow') }}</a>{% endif %}</div>
     {% endif %}
   </section>
+  </div>
 </main>
 <footer class="frame site-footer">Intégrale Academy <span>Gestion des sessions</span></footer>
 
+{% if edof_access %}
+  <dialog id="ed-dialog" class="session-dialog" aria-labelledby="ed-dialog-title"></dialog>
+{% endif %}
 <dialog class="session-dialog" id="sessionModal" aria-labelledby="creation-title">
   <form method="post" action="{{ url_for('create_session') }}" class="dialog-form">
     <header><span class="eyebrow">Sessions de formation</span><h2 id="creation-title">Nouvelle session</h2><button type="button" class="dismiss" aria-label="Fermer">{{ icon('close') }}</button></header>

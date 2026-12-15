@@ -73,6 +73,36 @@ h1 { margin:5px 0 4px; font-size:clamp(31px,3.3vw,47px); font-weight:680; line-h
 .metric[aria-current] .metric-icon { color:var(--gold); background:#ffffff12 }
 .metric[aria-current] .metric-caption { color:#d3dde3 }
 .metric[aria-current] .metric-arrow { color:var(--gold) }
+.session-tabs {
+  display:flex;
+  gap:5px;
+  position:sticky;
+  top:0;
+  z-index:10;
+  width:fit-content;
+  max-width:100%;
+  margin:0 0 17px;
+  padding:5px;
+  background:white;
+  border:1px solid var(--line);
+  border-radius:14px;
+  box-shadow:0 3px 12px #192a3809;
+}
+.session-tabs a {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:46px;
+  padding:9px 19px;
+  border-radius:9px;
+  color:var(--muted);
+  font-weight:690;
+}
+.session-tabs a:hover { background:var(--paper); color:var(--ink) }
+.session-tabs a[aria-current] { background:var(--brand); color:white }
+.session-tabs a[aria-current] .icon { color:var(--gold) }
+#synchronisations, #synchronisations .cn-panel, #synchronisations tr, #catalogue { scroll-margin-top:76px }
 .filters { display:flex; align-items:center; flex-wrap:wrap; gap:12px 19px }
 .filters h2 { display:flex; align-items:center; gap:7px; font-size:var(--catalogue-text); font-weight:700 }
 .filters h2 .icon { color:var(--muted); width:16px }
@@ -159,6 +189,7 @@ td b { color:#95522c }
 .session-card__identity { min-width:0 }
 .session-card__title { color:var(--card-accent); font-size:18px; line-height:1.15; font-weight:900; letter-spacing:-.025em; overflow-wrap:anywhere }
 .session-link::after { content:""; position:absolute; inset:0; border-radius:20px }
+.session-card .cn-card a { position:relative; z-index:1 }
 .session-link:hover { text-decoration:underline }
 .session-venue { margin-top:4px; color:#475569; font-size:13px; overflow-wrap:anywhere }
 .session-tags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:6px }
@@ -260,6 +291,8 @@ dialog::backdrop { background:#14273586 }
   .chips { gap:5px }
 }
 @media(max-width:620px) {
+  .session-tabs { width:100%; margin-bottom:14px }
+  .session-tabs a { flex:auto; padding-inline:7px; gap:6px; font-size:.95rem }
   .workspace-name,.nav-divider { display:none }
   .masthead-inner { min-height:55px; flex-wrap:wrap; gap:6px }
   .brand { font-size:16px; gap:5px }
@@ -285,6 +318,7 @@ dialog::backdrop { background:#14273586 }
   .form-pair { grid-template-columns:1fr }
 }
 @media(max-width:360px) {
+  .session-tabs .icon { display:none }
   .metric-heading { flex-direction:column; align-items:flex-start; gap:5px }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important } }

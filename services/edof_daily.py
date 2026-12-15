@@ -164,6 +164,20 @@ def scan(services,api,now):
         return
 
 
+def tick(app,services,api):
+    with (Path(services.DATA_DIR)/"edof_daily.lock").open("a+") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        now=time.time()
+        lock.seek(0)
+        if float(lock.read().strip() or 0) <= now-25:
+            lock.seek(0)
+            lock.truncate()
+            lock.write(str(now))
+            lock.flush()
+            with app.app_context():
+                scan(services,api,datetime.now(PARIS))
+
+
 def start(app,services,api):
     if not services.IS_RENDER or app.extensions.get("edof_daily_pid")==os.getpid():
         return
@@ -172,17 +186,7 @@ def start(app,services,api):
     def loop():
         while True:
             try:
-                with (Path(services.DATA_DIR)/"edof_daily.lock").open("a") as lock:
-                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                    now=time.time()
-                    lock.seek(0)
-                    if float(lock.read().strip() or 0) <= now-25:
-                        lock.seek(0)
-                        lock.truncate()
-                        lock.write(str(now))
-                        lock.flush()
-                        with app.app_context():
-                            scan(services,api,datetime.now(PARIS))
+                tick(app,services,api)
             except BlockingIOError:
                 pass
             except Exception as exc:

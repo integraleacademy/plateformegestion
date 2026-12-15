@@ -347,3 +347,13 @@ def test_admin_revocation_prevents_planned_creation(site):
     assert len(issued)==1
     assert client.post("/sessions/edof",data={**form,"previous":"sync","policy":"check"}).status_code==200
     assert _claim(issued[0]).status_code==409
+
+
+def test_gunicorn_workers_coordinate_using_real_file(site,monkeypatch):
+    visits=[]
+    def record(*args):
+        visits.append(args)
+    monkeypatch.setattr(edof.edof_daily,"scan",record)
+    for i in range(2):
+        edof.edof_daily.tick(host.app,host,edof)
+    assert len(visits)==1 and visits[0][0] is host and visits[0][1] is edof

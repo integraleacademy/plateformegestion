@@ -213,6 +213,12 @@ def ticket_hash(ticket):
 
 def current_view(services):
     data=exchange()
+    if not data["rows"]:
+        # EDOF sometimes briefly shows zero offers before its catalogue loads.
+        data["complete"]=False
+        if data.get("history") and data["history"][0]["code"]=="catalogue_ready":
+            data["history"][0].update(code="catalogue_unavailable",
+                  message="Le catalogue est vide ou en cours de chargement. Relance le contrôle.")
     records=services.load_sessions()["sessions"]
     planning=slots(services,records)
     with closing(connect(services)) as db:

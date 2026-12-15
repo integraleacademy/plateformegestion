@@ -426,3 +426,19 @@ def test_reservations_release_only_proven_unsent_on_a_later_day(site,outcome,rel
     data["rows"][0]["key"]="b"*32
     edof.edof_daily.scan(host,edof,tomorrow)
     assert len(issued)==1+released
+
+def test_later_complete_read_supersedes_outdated_daily_check_instruction(site):
+    client,data,records,issued=site
+    data["daily_check"]=dict(operation="check",code="catalogue_expired",at=data["checked"]-3600,
+                             message="Demande expirée avant envoi. Relancez le contrôle.")
+    def markup():
+        return client.get("/sessions/edof?statut=a-venir").json["html"]
+    checked=markup()
+    assert "catalogue vérifié depuis" in checked and "Relancez le contrôle" not in checked
+    data["complete"]=False
+    assert "Relancez le contrôle" in markup()
+    data["complete"]=True
+    data["daily_check"]["at"]=data["checked"]+10
+    assert "Relancez le contrôle" in markup()
+    data["daily_check"].update(code="queued",at=data["checked"]-300)
+    assert "catalogue vérifié depuis" not in markup()

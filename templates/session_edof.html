@@ -66,7 +66,12 @@
 <div class="ed-policy">
   <span><strong>Tous les jours dès 7 h</strong> · {{ view.modes[view.policy] }}</span>
   {% set auto=view.latest_auto %}
-  <span>Dernier passage automatique <strong>{{ stamp(auto.at) if auto else 'En attente' }}</strong>{% if auto and auto.ref %} · {{ auto.ref }}{% endif %}{% if view.resolved_auto %} · Dates confirmées depuis{% elif auto and auto.code not in ('catalogue_ready','catalogue_confirmed') %} · {{ 'En cours' if auto.code in ('queued','running') else auto.message }}{% endif %}</span>
+  <span>{{ 'Dernier contrôle automatique' if auto and auto.operation=='check' else 'Dernier passage automatique' }} <strong>{{ stamp(auto.at) if auto else 'En attente' }}</strong>{% if auto and auto.ref %} · {{ auto.ref }}{% endif %}
+    {%- if view.resolved_auto %} · Dates confirmées depuis
+    {%- elif auto and auto.operation=='check' and auto.code in ('catalogue_expired','catalogue_offline','catalogue_unavailable','catalogue_partial','catalogue_rejected') and view.current and view.complete and not view.previous_read and view.checked > auto.at %} · Contrôle incomplet, catalogue vérifié depuis
+    {%- elif auto and auto.code not in ('catalogue_ready','catalogue_confirmed') %} · {{ 'En cours' if auto.code in ('queued','running') else auto.message }}
+    {%- endif %}
+  </span>
   <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
 </div>
 <div class="cn-manual">

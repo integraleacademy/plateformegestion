@@ -128,7 +128,10 @@ def builtin(key):
 
 
 def enabled(db, key):
-    return bool(get(db, "disabled:" + key) != "1" and
+    # A rejected existing app password needs operator action. Do not retry at every cycle.
+    if key in ADDRESSES and get(db, "state:" + key).startswith("Échec · Connexion Gmail refusée"):
+        return False
+    return bool(get(db, "disabled:" + key) not in ("1", "denied") and
                 (builtin(key) or db.execute("SELECT 1 FROM vault WHERE k=?", (key,)).fetchone()))
 
 
@@ -407,6 +410,8 @@ def record_failure(key, err):
     safe = isinstance(err, (Problem, achats_mail.MailError))
     message = str(err) if safe else "Lecture interrompue. Vérifie la connexion."
     with database() as db:
+        if key in ADDRESSES and isinstance(err, achats_mail.MailError) and message.startswith("Connexion Gmail refusée"):
+            put(db, "disabled:" + key, "denied")
         put(db, "state:" + key, "Échec · " + message)
         log(db, key + " · " + message)
     tag = key if key in NAMES else "mail" + str(ADDRESSES.index(key))
@@ -532,7 +537,7 @@ def view():
     with database() as db:
         def state(k):
             on = enabled(db, k)
-            return dict(connected=on, status=get(db, "state:" + k, "En attente de vérification") if on else "À connecter")
+            return dict(connected=on, status=get(db, "state:" + k, "En attente de vérification") if on or get(db, "disabled:" + k) == "denied" or (k in ADDRESSES and get(db, "disabled:" + k) != "1" and get(db, "state:" + k).startswith("Échec")) else "À connecter")
         txs, docs = dashboard_rows(db)
         return dict(today=now().date().isoformat(), running=handle is None, last=get(db, "last"),
                     auto=get(db, "auto") == "1", waiting=not get(db, "auto"),

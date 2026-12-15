@@ -216,3 +216,18 @@ def test_untrusted_or_review_stays_manual(client, monkeypatch):
     assert client.get(API).json["transactions"][0]["status"] == "review"
     assert post.call_count == 1
     assert post.call_args.args[1]["action"] == "list"
+
+
+def test_rejected_google_access_is_not_retried(client, monkeypatch):
+    address = a.ADDRESSES[0]
+    monkeypatch.setenv("FROM_EMAIL", address)
+    monkeypatch.setenv("EMAIL_PASSWORD", secrets.token_hex(8))
+    monkeypatch.setenv("SMTP_SERVER", "smtp.gmail.com")
+    rejected = Mock(side_effect=a.achats_mail.MailError("Connexion Gmail refusée."))
+    monkeypatch.setattr(a.achats_mail, "collect", rejected)
+    monkeypatch.setattr(a, "bank", lambda *args: response(debit()))
+    a.sync()
+    a.sync()
+    assert rejected.call_count == 1
+    assert not client.get(API).json["mailboxes"][0]["connected"]
+    assert client.get(API).json["mailboxes"][0]["status"].startswith("Échec")

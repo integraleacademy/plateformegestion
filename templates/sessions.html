@@ -11,6 +11,10 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='cartes-20261126') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='2') }}">
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='1') }}"></script>
+  {% if edof_access %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='1') }}">
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='1') }}"></script>
+  {% endif %}
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='cartes-20261126') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
 </head>
@@ -77,6 +81,23 @@
   </nav>
 
   {{ cnaps_panel(cnaps) }}
+  {% if edof_access %}
+    <section class="cn-panel ed-panel" id="edof" aria-label="Intégrale EDOF" data-url="{{ url_for('edof_sessions', formation=formation or none, statut=status) }}" data-csrf="{{ session_location_csrf() }}">
+      <div class="cn-top">
+        <div class="cn-wrap">
+          <span class="cn-symbol" aria-hidden="true">{{ icon('calendar') }}</span>
+          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · APS, A3P, SSIAP et DESP</small></div>
+        </div>
+        <div class="cn-wrap" id="ed-head">
+          <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Connexion EDOF ↗</a>
+        </div>
+      </div>
+      <div id="ed-content"><div class="cn-dates" role="status">Recherche du dernier contrôle…</div></div>
+      <p class="cn-note" id="ed-feedback" role="status" hidden></p>
+      <noscript>Active JavaScript pour consulter le suivi et gérer les fiches du catalogue.</noscript>
+    </section>
+    <dialog id="ed-dialog" class="session-dialog" aria-labelledby="ed-dialog-title"></dialog>
+  {% endif %}
   {{ prefecture_panel(prefecture) }}
 
   <section class="filters" aria-labelledby="filter-title">
@@ -137,6 +158,9 @@
           {{ distribution(s, immediate=true) }}
           {{ milestones(s, show_period=true) }}
           {% if code in ('APS','A3P') %}{{ cnaps_card(cnaps, s.id) }}{% endif %}
+          {% if edof_access and code in ('APS','A3P','SSIAP','DIRIGEANT') and not s.archived %}
+            <div data-ed-card="{{ s.id }}" hidden></div>
+          {% endif %}
           {% if s.id in prefecture.cards %}{{ prefecture_card(prefecture.cards[s.id]) }}{% endif %}
           {% set contracts = session_trainer_contract_summary(s) %}
           {% if contracts or item.state != 'terminees' %}

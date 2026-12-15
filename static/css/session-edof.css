@@ -1,0 +1,52 @@
+.session-card [data-ed-card] { position:relative; z-index:1 }
+.ed-panel .cn-symbol { background:#134c4b; color:#d5f3ea }
+.ed-panel .cn-symbol .icon { width:24px; height:24px }
+.ed-panel .cn-dates a { margin-left:auto }
+.ed-connection { display:inline-flex; align-items:center; gap:7px; color:#576574; font-weight:650 }
+.ed-connection::before { content:""; width:8px; height:8px; border-radius:50%; background:#93a0aa }
+.ed-connection.is-live { color:#136550 }
+.ed-connection.is-live::before { background:#189773; box-shadow:0 0 0 3px #def3eb }
+.ed-card { background:#f3f9f8; border-color:#d6e8e4; overflow-wrap:anywhere }
+.ed-card > div:first-child strong { color:#125f57 }
+.ed-panel .cn-filter, .ed-panel .cn-toggle { font-family:inherit }
+.ed-panel .ed-empty { color:var(--muted); padding:0 18px 14px; margin:0 }
+.ed-panel .cn-body h3 { margin:8px 0; font-size:1rem }
+.ed-log { display:grid; grid-template-columns:170px 1fr 2fr; gap:12px; border-top:1px solid var(--line); padding:9px 0 }
+.ed-log time { color:var(--muted) }
+.ed-manage, .ed-reload, #ed-dialog .cn-ref { background:transparent; padding:4px 0; font-weight:680; text-align:left }
+.ed-card .ed-manage { color:#0d6055 }
+.ed-card .cn-badge { margin-left:auto }
+#ed-dialog { --window-accent:#134c4b; overflow-wrap:anywhere }
+#ed-dialog h3 { margin:10px 0 14px }
+#ed-dialog .ed-summary { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+#ed-dialog .ed-summary > div, #ed-dialog .ed-id { display:grid; gap:6px; justify-items:start; align-content:start; padding:13px; border:1px solid var(--line); border-radius:11px; background:#fafbfc }
+#ed-dialog .ed-summary > div + div { background:#f2f9f7; border-color:#d6e8e4 }
+#ed-dialog .ed-id { background:white; margin-top:10px }
+#ed-dialog .ed-note { color:var(--muted); font-size:.94rem; margin:12px 0 }
+#ed-dialog .ed-choices { display:flex; flex-wrap:wrap; gap:10px 14px }
+#ed-dialog .ed-danger, #ed-dialog .ed-danger-text { color:#a22431; border-color:#efc0c6 }
+#ed-dialog .ed-delete { background:#a22431; border-color:#a22431 }
+#ed-dialog .ed-dates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
+#ed-dialog .ed-dates label { min-width:0; margin-bottom:5px }
+#ed-dialog .ed-consent { display:flex; align-items:flex-start; gap:10px; font-size:.98rem; margin:18px 0 }
+#ed-dialog input[type=checkbox] { margin:2px 0 0; width:19px; min-height:19px; flex:none; accent-color:#166359 }
+#ed-dialog .ed-link { margin:14px 0 0; padding:14px 0 0; border-top:1px solid var(--line) }
+#ed-dialog .ed-link summary { font-weight:680 }
+#ed-dialog .ed-recheck { margin-top:14px }
+#ed-dialog .cn-note { margin:16px 0 0 }
+#ed-dialog button:disabled { opacity:.64; cursor:wait }
+@media (max-width:810px) {
+  .ed-log { grid-template-columns:1fr; gap:4px }
+  .ed-panel .cn-dates a { margin:0 }
+  .ed-panel .cn-dates .ed-connection { justify-content:flex-start }
+  .ed-panel .cn-manual [role=status] { flex-basis:100% }
+  .ed-panel #ed-head { width:100%; display:grid; grid-template-columns:repeat(2,1fr) }
+  .ed-panel #ed-head > * { justify-content:center }
+  .ed-panel .ed-reload { width:auto }
+  .ed-panel .cn-manual { padding:0 12px 12px }
+}
+@media (max-width:550px) {
+  #ed-dialog .ed-dates, #ed-dialog .ed-summary { grid-template-columns:1fr }
+  #ed-dialog .ed-choices .edit-secondary { width:100% }
+  #ed-dialog .dialog-form footer { flex-wrap:wrap }
+}

@@ -1,0 +1,169 @@
+(() => {
+  'use strict';
+  const panel = document.querySelector('#edof');
+  if (!panel) return;
+  const dialog = document.querySelector('#ed-dialog');
+  const head = panel.querySelector('#ed-head');
+  const body = panel.querySelector('#ed-content');
+  const feedback = panel.querySelector('#ed-feedback');
+  let timer, loading = false, sending = false, expanded = false, filter = 'all', history = false;
+  const templates = new Map();
+
+  function notice(msg) {
+    const destination = dialog.open ? dialog.querySelector('[role=alert]') : feedback;
+    destination.textContent = msg || '';
+    destination.hidden = !msg;
+  }
+
+  function showFilters() {
+    const detail = body.querySelector('#ed-detail');
+    if (!detail) return;
+    detail.hidden = !expanded;
+    const toggle = head.querySelector('[data-ed-filter="toggle"]');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
+      for (const button of head.querySelectorAll('.cn-filter')) {
+        button.setAttribute('aria-current', String(expanded && button.dataset.edFilter === filter));
+      }
+    }
+    for (const row of detail.querySelectorAll('[data-ed-tone]')) {
+      row.hidden = filter !== 'all' && (filter === 'ok') !== (row.dataset.edTone === 'ok');
+    }
+    detail.querySelector('[data-ed-empty]').hidden = !!detail.querySelector('[data-ed-tone]:not([hidden])');
+    body.querySelector('#ed-history').hidden = !history;
+    body.querySelector('[data-ed-history]')?.setAttribute('aria-expanded', String(history));
+  }
+
+  function display(result) {
+    // All markup is rendered and escaped by the same-origin Jinja template.
+    body.innerHTML = result.html;
+    head.replaceChildren(body.querySelector('[data-ed-head]').content.cloneNode(true));
+    templates.clear();
+    for (const template of body.querySelectorAll('[data-ed-modal]')) {
+      templates.set(template.dataset.edModal, template);
+    }
+    const cards = new Map(Array.from(body.querySelectorAll('[data-ed-source]'), t => [t.dataset.edSource,t]));
+    for (const card of document.querySelectorAll('[data-ed-card]')) {
+      const template = cards.get(card.dataset.edCard);
+      card.hidden = !template;
+      if (template) card.replaceChildren(template.content.cloneNode(true));
+    }
+    showFilters();
+    timer = setTimeout(() => { if (!document.hidden) refresh(); }, result.busy ? 6000 : 60000);
+  }
+
+  async function fetchResult(options) {
+    const response = await fetch(panel.dataset.url, {credentials:'same-origin',cache:'no-store',...options});
+    if (response.redirected) throw new Error('Connexion expirée. Recharge la page pour te reconnecter.');
+    if (!response.headers.get('Content-Type')?.includes('application/json')) {
+      throw new Error('Suivi EDOF indisponible. Recharge la page pour réessayer.');
+    }
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || 'Contrôle EDOF indisponible.');
+    return result;
+  }
+
+  async function refresh() {
+    if (loading || sending) return;
+    clearTimeout(timer);
+    loading = true;
+    try {
+      display(await fetchResult());
+      feedback.hidden = true;
+    } catch (error) {
+      notice(error.message);
+      body.replaceChildren();
+      head.innerHTML = '<button type="button" class="cn-toggle" data-ed-reload>Réessayer</button>';
+      for (const card of document.querySelectorAll('[data-ed-card]')) card.hidden = true;
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function send(fields, submit) {
+    if (sending || loading) return;
+    sending = true;
+    clearTimeout(timer);
+    fields.set('csrf',panel.dataset.csrf);
+    submit.disabled = true;
+    const original = submit.textContent;
+    submit.textContent = 'Transmission…';
+    notice('');
+    let result;
+    try {
+      result = await fetchResult({method:'POST',body:fields});
+      if (dialog.open) dialog.close();
+    } catch (error) {
+      notice(error.message || 'La demande reste à vérifier dans l’historique.');
+      if (['delete','update','open','close'].includes(fields.get('operation'))) {
+        submit.textContent = 'Vérifier avant un nouvel envoi';
+        if (dialog.open) dialog.querySelector('.ed-recheck')?.removeAttribute('hidden');
+        return;
+      }
+    } finally {
+      sending = false;
+      if (submit.textContent === 'Transmission…') {
+        submit.disabled = false;
+        submit.textContent = original;
+      }
+    }
+    if (result) {
+      await refresh();
+      if (['link','unlink'].includes(fields.get('operation'))) {
+        const template = templates.get(fields.get('slot'));
+        if (template) {
+          dialog.replaceChildren(template.content.cloneNode(true));
+          dialog.showModal();
+        }
+      } else {
+        panel.scrollIntoView({block:'nearest'});
+      }
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || sending) return;
+    if (button.hasAttribute('data-ed-reload')) refresh();
+    if (button.hasAttribute('data-ed-filter')) {
+      const selected = button.dataset.edFilter;
+      if (selected === 'toggle') expanded = !expanded;
+      else { expanded = true; filter = selected; }
+      showFilters();
+    }
+    if (button.hasAttribute('data-ed-history')) { history = !history; showFilters(); }
+    if (button.hasAttribute('data-ed-check')) {
+      const fields = new FormData();
+      fields.set('operation','check');
+      send(fields, button);
+    }
+    if (button.hasAttribute('data-ed-manage')) {
+      const template = templates.get(button.dataset.edManage);
+      if (!template) return;
+      dialog.replaceChildren(template.content.cloneNode(true));
+      dialog.showModal();
+    }
+    if (button.hasAttribute('data-ed-dismiss')) dialog.close();
+    if (button.hasAttribute('data-ed-choose') || button.hasAttribute('data-ed-back')) {
+      const selected = button.dataset.edChoose;
+      dialog.querySelector('[data-ed-choices]').hidden = !!selected;
+      for (const option of dialog.querySelectorAll('.ed-link,.ed-recheck')) option.hidden = !!selected;
+      for (const form of dialog.querySelectorAll('[data-ed-confirm]')) {
+        form.hidden = form.dataset.edConfirm !== selected;
+        if (form.hidden) form.reset();
+        else form.querySelector('input:not([type=hidden])')?.focus();
+      }
+      notice('');
+    }
+    if (button.hasAttribute('data-ed-end')) button.form.elements.end.value = button.dataset.edEnd;
+  });
+  dialog.addEventListener('submit', event => {
+    event.preventDefault();
+    send(new FormData(event.target), event.submitter || event.target.querySelector('[type=submit]'));
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) dialog.replaceChildren(); });
+  dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !dialog.open) refresh(); });
+  refresh();
+})();

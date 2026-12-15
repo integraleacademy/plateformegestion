@@ -1,0 +1,316 @@
+"""Read the EDOF catalogue through Gestion Stagiaires. Only an explicit,
+authenticated admin action can issue a single-use ticket for a catalogue change.
+"""
+from collections import Counter
+from contextlib import closing
+from datetime import date, datetime
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+from zoneinfo import ZoneInfo
+
+from flask import abort, jsonify, render_template, request, session
+import requests
+
+from services import session_catalogue
+
+PARIS = ZoneInfo("Europe/Paris")
+BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
+CLAIM = "/api/integrations/edof-sessions/claim"
+COURSES = {"aps":"APS", "a3p-apr":"A3P", "desp-dssp":"DIRIGEANT initial",
+           "ssiap-1":"SSIAP 1", "ssiap-2":"SSIAP 2", "ssiap-3":"SSIAP 3"}
+CITIES = {"puget":"Puget-sur-Argens", "paris":"Paris", "arpajon":"Arpajon-sur-Cère"}
+OPERATIONS = {"update":"Modifier les dates", "open":"Ouvrir les inscriptions",
+              "close":"Fermer les inscriptions", "delete":"Supprimer sur EDOF"}
+STATES = {"active":"Active", "validee":"Validée", "brouillon":"Brouillon", "archivee":"Archivée"}
+REGISTRATIONS = {"open":"Inscriptions ouvertes", "closed":"Inscriptions fermées"}
+
+
+class Unavailable(Exception):
+    pass
+
+
+def can_manage(services):
+    return bool(services.ADMIN_USER and services.is_admin_session_valid() and session.get("admin_email") == services.ADMIN_USER)
+
+
+def connect(services):
+    path = Path(services.DATA_DIR) / "edof_planning.sqlite3"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    db = sqlite3.connect(path, timeout=4)
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_links (
+        slot TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE, updated REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_tickets (
+        hash TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
+    return db
+
+
+def exchange(ticket=None):
+    token = os.environ.get("SESSION_CATALOG_TOKEN")
+    if not token:
+        raise Unavailable("La liaison avec Gestion Stagiaires n’est pas configurée.")
+    options = dict(headers={"Authorization": "Bearer " + token}, timeout=(3, 14 if ticket else 7), allow_redirects=False)
+    try:
+        reply = requests.post(BRIDGE, json={"ticket":ticket}, **options) if ticket else requests.get(BRIDGE, **options)
+        if ticket and reply.status_code == 409:
+            raise ValueError(reply.json()["message"])
+        if reply.status_code != (202 if ticket else 200):
+            raise Unavailable("Le service Intégrale EDOF est indisponible. Réessayez dans quelques instants.")
+        data = reply.json()
+        if not isinstance(data, dict) or (not ticket and (not isinstance(data.get("rows"), list)
+                or not isinstance(data.get("history"), list) or type(data.get("online")) is not bool)):
+            raise Unavailable("Le relevé EDOF est illisible. Relancez le contrôle.")
+        return data
+    except (requests.RequestException, KeyError) as exc:
+        raise Unavailable("Réponse EDOF indisponible. Consultez l’historique avant de renouveler la demande.") from exc
+
+
+def slots(services, records):
+    result = {}
+    for item in records:
+        sid = item.get("id")
+        identity = session_catalogue.identity(services, item)
+        course = COURSES.get(identity["slug"])
+        if not sid or not course or item.get("archived") or item.get("cancelled") or item.get("draft"):
+            continue
+        if item.get("status") in ("draft","cancelled","annulee"):
+            continue
+        start = identity["start"]
+        variants = [("base", course, start)]
+        if course == "SSIAP 1":
+            if identity["standard_start"]:
+                variants = [("base", course, identity["standard_start"]), ("sst", "SSIAP 1 + SST", start)]
+            elif re.search(r"\bsst\b", item.get("display_name") or "", re.I):
+                variants = [("sst", "SSIAP 1 + SST", start)]
+        for variant, name, begin in variants:
+            slot = f"{sid}.{variant}"
+            previous = []
+            for alias in item.get("catalogue_aliases") or []:
+                if not isinstance(alias, dict) or (alias.get("slug"), alias.get("centre")) != (identity["slug"],identity["centre"]):
+                    continue
+                former = alias.get("standard_start") if variant == "base" and course == "SSIAP 1" else ""
+                previous.append((former or alias.get("start"), alias.get("end"), alias.get("exam")))
+            result[slot] = dict(slot=slot, sid=sid, course=name, label="DESP" if name == "DIRIGEANT initial" else name,
+                                city=identity["centre"], start=begin, end=identity["end"], exam=identity["exam"],
+                                previous=previous, formation=item.get("formation"))
+    return result
+
+
+def same_family(local, row):
+    return bool(local["city"] and local["course"] == row["course"]
+                and row["city"] in ("", local["city"]))
+
+
+def matches_dates(row, begin, end, exam):
+    return bool(row["start"] and row["end"] and begin == row["start"] and row["end"] in (end, exam))
+
+
+def revision(local, version):
+    body = json.dumps([local, version], sort_keys=True).encode()
+    return hashlib.sha256(body).hexdigest()
+
+
+def compare(planning, data, links, now):
+    """Match only by course/variant, centre and both dates or a known earlier range.
+    A collision requires a deliberate local link. Never choose by proximity alone.
+    """
+    sources, proposals = {}, {}
+    duplicates = Counter(row["key"] for row in data["rows"])
+    claimed = {value:slot for slot,value in links.items()}
+    for slot, local in planning.items():
+        candidates = [r for r in data["rows"] if same_family(local, r) and r["start"] and r["end"]
+                      and duplicates[r["key"]] == 1 and claimed.get(r["key"],slot) == slot]
+        sources[slot] = candidates
+        if not (local["start"] and local["end"] and local["city"]):
+            sources[slot] = []
+            proposals[slot] = []
+        elif slot in links:
+            proposals[slot] = [r for r in candidates if r["key"] == links[slot]]
+        else:
+            exact = [r for r in candidates if matches_dates(r, local["start"],local["end"],local["exam"])]
+            previous = [r for r in candidates if any(matches_dates(r, *p) for p in local["previous"])]
+            proposals[slot] = exact or previous
+    counts = Counter(items[0]["key"] for items in proposals.values() if len(items) == 1)
+    assigned = {items[0]["key"]:slot for slot,items in proposals.items()
+                if len(items) == 1 and counts[items[0]["key"]] == 1 and items[0]["city"]}
+    last = next(iter(data["history"]), {})
+    busy = last.get("code") in ("queued","running")
+    verified = last.get("code") in ("catalogue_ready","catalogue_partial","catalogue_confirmed")
+    checked = data.get("checked") or 0
+    fresh = verified and checked >= now - 1800
+    current = verified and checked >= now - 86400
+    output = {}
+    for slot, local in planning.items():
+        candidates, selected = sources[slot], proposals[slot]
+        linked = slot in links
+        remote = selected[0] if len(selected) == 1 and counts[selected[0]["key"]] == 1 and (selected[0]["city"] or linked) else None
+        options = [r for r in candidates if assigned.get(r["key"],slot) == slot]
+        options.sort(key=lambda r: (not matches_dates(r,local["start"],local["end"],local["exam"]),
+                                    r["start"],r["ref"]))
+        tone, label = "warn", "À vérifier"
+        if not (local["start"] and local["end"] and local["city"]):
+            label = "Planning à compléter"
+        elif not checked:
+            tone, label = "new", "En attente de contrôle"
+        elif not current:
+            label = "Contrôle en cours" if busy else "À revérifier"
+        elif linked and not remote:
+            label = "Lien à vérifier"
+        elif len(selected) > 1 or (selected and counts[selected[0]["key"]] > 1):
+            label = "Plusieurs correspondances"
+        elif remote:
+            if not matches_dates(remote,local["start"],local["end"],local["exam"]):
+                label = "Écart de dates"
+            elif remote["state"] in ("archivee","brouillon"):
+                label = "Présente · " + STATES[remote["state"]].lower()
+            elif remote["registration"] == "closed":
+                label = "Présente · inscriptions fermées"
+            else:
+                tone, label = "ok", "Présente sur EDOF"
+        elif selected:
+            label = "Centre à confirmer"
+        elif any(r["start"] == local["start"] or r["end"] == local["end"] for r in options):
+            label = "Dates à rapprocher"
+        elif data.get("complete") and not any(duplicates[r["key"]] > 1 for r in data["rows"] if same_family(local,r)):
+            tone, label = "bad", "Non trouvée à ces dates"
+        operations = []
+        if remote and fresh and data["online"] and not busy:
+            if remote["state"] != "archivee":
+                operations.append("update")
+                if remote["registration"] != "open" and remote["state"] in ("active","validee"):
+                    operations.append("open")
+                if remote["registration"] != "closed" and remote["state"] == "active":
+                    operations.append("close")
+            operations.append("delete")
+        output[slot] = dict(**local, tone=tone, status=label, remote=remote, linked=linked,
+                            options=options if not remote and not linked and current and not busy else [],
+                            revision=revision(local,data["version"]), operations=operations)
+    return dict(items_by_slot=output, busy=busy, fresh=fresh, current=current, online=data["online"],
+                history=data["history"], last=last, complete=data.get("complete"), checked=checked)
+
+
+def ticket_hash(ticket):
+    return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+def register(app, services):
+    @app.post(CLAIM)
+    def edof_claim():
+        token = os.environ.get("SESSION_CATALOG_TOKEN")
+        if not token or not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + token).encode()):
+            abort(401)
+        body = request.get_json(silent=True)
+        ticket = body.get("ticket") if isinstance(body,dict) else None
+        if not isinstance(ticket,str) or not re.fullmatch("[a-f0-9]{64}", ticket):
+            abort(400)
+        with closing(connect(services)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM edof_tickets WHERE hash=? AND expires>?", (ticket_hash(ticket),time.time())).fetchone()
+            if not row:
+                abort(403)
+            db.execute("DELETE FROM edof_tickets WHERE hash=?", (ticket_hash(ticket),))
+        response = jsonify(json.loads(row[0]))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def current():
+        data = exchange()
+        records = services.load_sessions()["sessions"]
+        planning = slots(services, records)
+        with closing(connect(services)) as db:
+            links = dict(db.execute("SELECT slot,target FROM edof_links"))
+        return data, compare(planning, data, links, time.time()), records
+
+    def submit(form):
+        operation = form.get("operation")
+        intent = {"operation":operation}
+        if operation != "check":
+            data, view, _ = current()
+            slot = form.get("slot", "")
+            local = view["items_by_slot"].get(slot)
+            if not local or local["revision"] != form.get("revision") or view["busy"]:
+                raise ValueError("Le planning ou le catalogue a changé. Actualisez le suivi.")
+            target = form.get("key")
+            if operation in ("link","unlink"):
+                with closing(connect(services)) as db, db:
+                    if operation == "unlink":
+                        db.execute("DELETE FROM edof_links WHERE slot=?", (slot,))
+                    else:
+                        if not any(r["key"] == target for r in local["options"]):
+                            raise ValueError("La session sélectionnée ne correspond pas au parcours.")
+                        try:
+                            db.execute("INSERT INTO edof_links VALUES(?,?,?)",(slot,target,time.time()))
+                        except sqlite3.IntegrityError:
+                            raise ValueError("Cette fiche est déjà associée. Actualisez le suivi.") from None
+                return dict(message="Association locale enregistrée." if operation=="link" else "Association locale retirée.")
+            row = local["remote"]
+            if not row or operation not in local["operations"] or row["key"] != target:
+                raise ValueError("Relancez la vérification pour confirmer la fiche EDOF.")
+            if form.get("confirmed") != "yes" or operation=="delete" and form.get("reference","").strip() != row["ref"]:
+                raise ValueError("Confirmez l’opération et vérifiez la référence de la session.")
+            intent.update(version=data["version"], key=target, sid=local["sid"])
+            if operation == "update":
+                try:
+                    start, end = [date.fromisoformat(form.get(k,"")) for k in ("start","end")]
+                except ValueError:
+                    raise ValueError("Renseignez les deux dates.") from None
+                if start <= datetime.now(PARIS).date() or end <= start:
+                    raise ValueError("Le début doit être après aujourd’hui et la fin après le début.")
+                if (start.isoformat(),end.isoformat()) == (row["start"],row["end"]):
+                    raise ValueError("Les dates sont déjà identiques.")
+                intent.update(start=start.isoformat(), end=end.isoformat())
+        ticket = secrets.token_hex(32)
+        with closing(connect(services)) as db, db:
+            db.execute("DELETE FROM edof_tickets WHERE expires<=?",(time.time(),))
+            db.execute("INSERT INTO edof_tickets VALUES(?,?,?)",(ticket_hash(ticket),time.time()+60,json.dumps(intent)))
+        result = exchange(ticket)
+        # Keep the association even when both EDOF dates move. The planning
+        # record and the next observed catalogue dates remain independent.
+        if operation == "update":
+            with closing(connect(services)) as db, db:
+                db.execute("INSERT OR IGNORE INTO edof_links VALUES(?,?,?)",(slot,target,time.time()))
+        return dict(message=result["message"])
+
+    @app.route("/sessions/edof", methods=["GET","POST"])
+    def edof_sessions():
+        if not can_manage(services):
+            abort(403)
+        if request.method == "POST":
+            expected = session.get("session_location_csrf")
+            if not expected or not hmac.compare_digest(expected.encode(), request.form.get("csrf","").encode()):
+                abort(403)
+        try:
+            if request.method == "POST":
+                response = jsonify(submit(request.form))
+            else:
+                _, view, records = current()
+                now = datetime.now()  # Same civil day as sessions_home.
+                formation, status = request.args.get("formation"), request.args.get("statut","en-cours")
+                shown = set()
+                for r in records:
+                    state = services.session_dashboard_status(r,services.parse_date(r.get("date_debut")),
+                                                               services.parse_date(r.get("date_fin")),now.date())
+                    if (not formation or r.get("formation")==formation) and status in (state,"toutes"):
+                        shown.add(r.get("id"))
+                rows = sorted([row for row in view["items_by_slot"].values() if row["sid"] in shown],
+                              key=lambda row: (row["start"],row["label"]))
+                response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
+                    cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,
+                    stamp=lambda t:datetime.fromtimestamp(t,PARIS).strftime("%d/%m/%Y à %H h %M") if t else "En attente"))
+        except (Unavailable, sqlite3.Error, OSError) as exc:
+            message = str(exc) if isinstance(exc,Unavailable) else "Le suivi EDOF est temporairement indisponible."
+            response = jsonify(message=message)
+            response.status_code = 503
+        except ValueError as exc:
+            response = jsonify(message=str(exc))
+            response.status_code = 409
+        response.headers["Cache-Control"] = "private, no-store"
+        return response

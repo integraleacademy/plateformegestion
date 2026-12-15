@@ -1,0 +1,158 @@
+from copy import deepcopy
+import time
+
+import pytest
+
+import app as host
+from services import edof_sessions as edof
+
+
+def local(sid="demo", **kwargs):
+    return {**dict(id=sid,formation="SSIAP",ssiap_level="1",date_debut="2099-01-03",date_fin="2099-01-15",
+                   date_exam="2099-01-16",catalogue_standard_start="2099-01-05",steps=[],jurys=[]), **kwargs}
+
+
+def remote(key="a", **kwargs):
+    return {**dict(key=key*32,offer="SSIAP1",action="PUGET",ref="S27"+key.upper(),course="SSIAP 1",city="puget",
+                   start="2099-01-05",end="2099-01-15",state="active",registration="open"),**kwargs}
+
+
+def snapshot(*rows):
+    return dict(checked=time.time(),version="v1",rows=list(rows),online=True,complete=True,
+                history=[dict(operation="check",code="catalogue_ready",message="Catalogue EDOF vérifié.",at=time.time())])
+
+
+def result(data, planning=None, links=None):
+    return edof.compare(edof.slots(host,planning or [local()]),data,links or {},time.time())["items_by_slot"]
+
+
+def test_separate_pathways_and_exam_end():
+    items = result(snapshot(remote(),remote("b",course="SSIAP 1 + SST",start="2099-01-03",end="2099-01-16")))
+    assert items["demo.base"]["remote"]["ref"] == "S27A"
+    assert items["demo.sst"]["remote"]["ref"] == "S27B"
+    assert {item["tone"] for item in items.values()} == {"ok"}
+    assert "delete" in items["demo.sst"]["operations"]
+
+
+@pytest.mark.parametrize("changes", [dict(city="paris"),dict(course="SSIAP 2"),dict(course="SSIAP 3"),
+                                   dict(course="Recyclage SSIAP 1"),dict(course="Remise à niveau SSIAP 1")])
+def test_no_cross_assignment(changes):
+    row = result(snapshot(remote(**changes)))["demo.base"]
+    assert row["tone"]=="bad" and not row["options"] and not row["operations"]
+
+
+def test_paris_puget_ambiguity_and_aliases():
+    planning=[local(formation="DIRIGEANT",dirigeant_location="PARIS",catalogue_aliases=[
+        dict(slug="desp-dssp",centre="paris",start="2099-01-05",end="2099-01-15")])]
+    paris=remote(course="DIRIGEANT initial",city="paris")
+    puget=remote("b",course="DIRIGEANT initial",city="puget")
+    rows=result(snapshot(puget,paris),planning)
+    assert rows["demo.base"]["status"]=="Écart de dates"
+    assert rows["demo.base"]["remote"]==paris
+    unknown = {**paris,"city":""}
+    assert not result(snapshot(unknown),planning)["demo.base"]["operations"]
+    assert result(snapshot(unknown),planning,{"demo.base":unknown["key"]})["demo.base"]["remote"]==unknown
+
+
+def test_partial_or_stale_cannot_imply_absence_or_approve_writes():
+    partial = snapshot(remote())
+    partial.update(complete=False)
+    assert result(partial)["demo.sst"]["status"]=="À vérifier"
+    partial["checked"] -= 3600
+    assert not result(partial)["demo.base"]["operations"]
+    partial["history"][0]["code"]="catalogue_uncertain"
+    assert result(partial)["demo.base"]["status"]=="À revérifier"
+    assert not result(partial)["demo.base"]["operations"]
+
+
+def test_no_automatic_resolution_of_duplicate_or_hidden_target():
+    data = snapshot(remote(),remote("b"))
+    assert not result(data)["demo.base"]["operations"]
+    assert not result(snapshot(remote()),[local(),local("other")])["demo.base"]["operations"]
+    assert not result(snapshot(remote()),links={"other.base":"a"*32})["demo.base"]["operations"]
+    assert not result(data,planning=[local(archived=True),local("afc",formation="AFC_APS_SSIAP"),local("g",formation="GENERAL")])
+
+
+@pytest.fixture
+def site(monkeypatch,tmp_path):
+    records=[local()]
+    data=snapshot(remote(),remote("b",course="SSIAP 1 + SST",start="2099-01-03",registration="closed"))
+    issued = []
+    monkeypatch.setattr(host,"DATA_DIR",str(tmp_path))
+    monkeypatch.setattr(host,"load_sessions",lambda:{"sessions":deepcopy(records)})
+    monkeypatch.setattr(host,"ADMIN_USER","owner")
+    monkeypatch.setenv("SESSION_CATALOG_TOKEN","test-bridge")
+    monkeypatch.setitem(host.app.config,"SECRET_KEY","offline-fixture")
+    client=host.app.test_client()
+    def exchange(ticket=None):
+        if not ticket:
+            return deepcopy(data)
+        issued.append(ticket)
+        return {"message":"En attente"}
+    monkeypatch.setattr(edof,"exchange",exchange)
+    with client.session_transaction() as auth:
+        auth.update(admin_logged=True,admin_email="owner",admin_session_version=host.ADMIN_SESSION_VERSION,session_location_csrf="valid")
+    return client,data,records,issued
+
+
+def payload(data,operation,**fields):
+    item=result(data)["demo.base"]
+    return dict(csrf="valid",operation=operation,slot=item["slot"],revision=item["revision"],key="a"*32,**fields)
+
+
+def test_render_and_isolation(site):
+    client,data,_,_=site
+    page=client.get("/sessions?formation=SSIAP&statut=a-venir").get_data(as_text=True)
+    assert "Intégrale EDOF" in page and "Synchronisation CNAPS" in page
+    assert 'data-ed-card="demo"' in page
+    data["rows"][0]["ref"] = '<b onclick="event()">texte</b>'
+    resp=client.get("/sessions/edof?formation=SSIAP&statut=a-venir")
+    assert resp.status_code==200 and "no-store" in resp.headers["Cache-Control"]
+    assert "SSIAP 1 + SST" in resp.json["html"] and "Supprimer sur EDOF" in resp.json["html"]
+    assert '<b onclick="event()">' not in resp.json["html"] and "test-bridge" not in resp.json["html"]
+    assert 'data-ed-source="demo"' not in client.get("/sessions/edof?formation=APS&statut=a-venir").json["html"]
+    with client.session_transaction() as auth:
+        auth["admin_email"]="other"
+    assert client.get("/sessions/edof").status_code == 403
+    assert client.post("/sessions/edof",data={"csrf":"valid","operation":"check"}).status_code==403
+
+
+@pytest.mark.parametrize("op", ["delete","close","update"])
+def test_one_confirmed_intent_only_no_planning_change(site,op):
+    client,data,records,issued=site
+    original=deepcopy(records)
+    form=payload(data,op,reference="S27A",start="2099-03-01",end="2099-03-12")
+    assert client.post("/sessions/edof", data={**form,"csrf":""}).status_code==403
+    assert client.post("/sessions/edof", data=form).status_code==409
+    form["confirmed"]="yes"
+    assert client.post("/sessions/edof", data={**form,"key":"b"*32}).status_code==409
+    if op=="delete":
+        assert client.post("/sessions/edof",data={**form,"reference":"wrong"}).status_code==409
+    if op=="update":
+        assert client.post("/sessions/edof",data={**form,"end":"2099-02-28"}).status_code==409
+    assert issued==[]
+    assert client.post("/sessions/edof",data=form).status_code==200
+    assert len(issued)==1
+    api=host.app.test_client()
+    body={"ticket":issued[0]}
+    assert api.post(edof.CLAIM,json=body).status_code==401
+    headers={"Authorization":"Bearer test-bridge"}
+    accepted=api.post(edof.CLAIM,json=body,headers=headers)
+    assert accepted.status_code==200
+    assert accepted.json["operation"]==op and accepted.json["sid"]=="demo" and "csrf" not in accepted.json
+    assert api.post(edof.CLAIM,json=body,headers=headers).status_code==403
+    assert records==original
+
+
+def test_freshness_and_manual_link(site):
+    client,data,records,issued=site
+    form=payload(data,"close",confirmed="yes")
+    records[0]["date_fin"]="2099-01-14"
+    assert client.post("/sessions/edof",data=form).status_code==409
+    records[0]["date_fin"]="2099-01-15"
+    data["rows"][0]["start"]="2099-01-06"
+    assert client.post("/sessions/edof",data=payload(data,"link")).status_code==200
+    page=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "Écart de dates" in page and "Retirer le lien" in page
+    assert client.post("/sessions/edof",data=payload(data,"unlink")).status_code==200
+    assert issued==[]

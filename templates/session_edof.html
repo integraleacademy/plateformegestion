@@ -73,6 +73,16 @@
     {%- endif %}
   </span>
   <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
+  {% if view.catchup %}
+    {% set batch=view.catchup %}
+    {% if batch.cancelled %}<span>Reprise annulée pour aujourd’hui</span>
+    {% elif batch.left %}
+      <span class="cn-diff">{{ 'Contrôle complet requis' if batch.exhausted and not view.complete else 'Reprise programmée' }} · {{ batch.left }} sur {{ batch.total }} à traiter avant 19 h · Priorité aux déclarations de 17 h 40 à 18 h 05</span>
+      <button type="button" class="cn-ref ed-manage" data-ed-manage="cancel_catchup">Annuler la reprise</button>
+    {% else %}<span>Reprise du jour · {{ batch.total }} examinés{% if batch.skipped %} · {{ batch.skipped }} sans envoi{% endif %} · Voir l’historique</span>{% endif %}
+  {% elif view.proposed_batch %}
+    <button type="button" class="cn-ref ed-manage" data-ed-manage="catchup">Programmer la reprise</button>
+  {% endif %}
 </div>
 <div class="cn-manual">
   <button type="button" class="primary" data-ed-check {% if view.busy or not view.online %}disabled{% endif %}>{{ 'Vérification en cours…' if view.busy else 'Vérifier sur EDOF' }}</button>
@@ -126,6 +136,38 @@
     {% endfor %}
   {% endif %}
 </div>
+{% if view.proposed_batch %}
+<template data-ed-modal="catchup">
+  <form class="dialog-form">
+    <header><span class="eyebrow">Intégrale EDOF</span><h2 id="ed-dialog-title">Reprendre à la connexion</h2>
+      <button type="button" data-ed-dismiss class="dismiss" aria-label="Fermer">×</button></header>
+    <input type="hidden" name="operation" value="catchup">
+    <input type="hidden" name="batch_key" value="{{ view.batch_key }}">
+    <p>Une nouvelle lecture complète est obligatoire. Seules les lignes ci-dessous encore en écart et rattachées avec certitude pourront être traitées aujourd’hui, avant 19 h. Les déclarations sont prioritaires de 17 h 40 à 18 h 05.</p>
+    {% for op in view.proposed_batch %}
+      <p class="ed-note"><strong>{{ 'Modifier' if op.kind=='update' else 'Créer si absente' }} · {{ op.row.label }} · {{ cities[op.row.city] }}</strong><br>
+        {{ period(op.row.start,op.row.end) }} · {{ op.ref }}<br>{{ op.offer }} / {{ op.action }}</p>
+    {% endfor %}
+    <p>La reprise ne supprime aucune fiche et n’ouvre aucune inscription. Toute modification du planning ou du rattachement annule l’envoi correspondant.</p>
+    <label class="ed-consent"><input name="confirmed" type="checkbox" required value="yes">Je confirme cette reprise des {{ view.proposed_batch|length }} parcours sur EDOF.</label>
+    <p role="alert" class="cn-note" hidden></p>
+    <footer><button type="button" class="edit-secondary" data-ed-dismiss>Annuler</button><button type="submit" class="edit-primary">Confirmer la reprise</button></footer>
+  </form>
+</template>
+{% elif view.catchup and view.catchup.left and not view.catchup.cancelled %}
+<template data-ed-modal="cancel_catchup">
+  <form class="dialog-form">
+    <header><span class="eyebrow">Intégrale EDOF</span><h2 id="ed-dialog-title">Annuler la reprise</h2>
+      <button type="button" data-ed-dismiss class="dismiss" aria-label="Fermer">×</button></header>
+    <input type="hidden" name="operation" value="cancel_catchup">
+    <input type="hidden" name="requested" value="{{ view.catchup.requested }}">
+    <p>Seules les opérations en attente de cette reprise seront annulées. Le réglage quotidien restera inchangé.</p>
+    <label class="ed-consent"><input name="confirmed" type="checkbox" required value="yes">Je confirme l’annulation de la reprise du jour.</label>
+    <p role="alert" class="cn-note" hidden></p>
+    <footer><button type="button" class="edit-secondary" data-ed-dismiss>Retour</button><button type="submit" class="edit-primary">Annuler la reprise</button></footer>
+  </form>
+</template>
+{% endif %}
 <template data-ed-modal="policy">
   <form class="dialog-form">
     <header><span class="eyebrow">Intégrale EDOF</span><h2 id="ed-dialog-title">Synchronisation quotidienne</h2>

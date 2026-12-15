@@ -190,6 +190,10 @@ def scan(services,api,now):
     if not view["busy"]:
         with closing(api.connect(services)) as db,db:
             record_unsent(db,view)
+    if view.get("catchup"):
+        from . import edof_recovery
+        if edof_recovery.scan(services,api,now,data,view):
+            return
     automatic=view.get("daily_check") or {}
     if (view["policy"]!=policy or view["busy"] or not view["fresh"] or not view["complete"] or not view["online"]
             or not automatic.get("at") or datetime.fromtimestamp(automatic["at"],PARIS).date()!=now.date()
@@ -197,7 +201,10 @@ def scan(services,api,now):
             or view["last"].get("code") not in ("catalogue_ready","catalogue_confirmed")):
         return
     rows=sorted(view["items_by_slot"].values(),key=lambda r:(r["automatic"]!="update", r["start"],r["slot"]))
+    handled=(view.get("catchup") or {}).get("slots",set())
     for row in rows:
+        if row["slot"] in handled:
+            continue
         intent=automatic_intent(row,data["version"])
         if not intent:
             continue

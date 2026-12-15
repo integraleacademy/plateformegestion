@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, jsonify, render_template, request, session
 import requests
 
-from services import session_catalogue, edof_daily
+from services import session_catalogue, edof_daily, edof_recovery
 
 PARIS = ZoneInfo("Europe/Paris")
 BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
@@ -51,6 +51,7 @@ def connect(services):
     db.execute("""CREATE TABLE IF NOT EXISTS edof_tickets (
         hash TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
     edof_daily.install(db)
+    edof_recovery.install(db)
     return db
 
 
@@ -231,6 +232,8 @@ def current_view(services):
     now=time.time()
     view=compare(planning,data,links,now)
     edof_daily.decorate(view,data,excluded,policy,now)
+    with closing(connect(services)) as db:
+        edof_recovery.decorate(db,view,data,now)
     view["changes"]=[dict(item=planning.get(s),action=a,at=t) for s,a,t in changes]
     return data,view,records
 
@@ -289,12 +292,19 @@ def register(app, services):
         operation = form.get("operation")
         intent = {"operation":operation}
         slot=expected=""
+        if operation in ("catchup","cancel_catchup"):
+            _,view,_=current_view(services)
+            with closing(connect(services)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                return dict(message=edof_recovery.schedule(db,view,form))
         if operation=="policy":
             if form.get("confirmed")!="yes":
                 raise ValueError("Confirme le fonctionnement quotidien choisi.")
             with closing(connect(services)) as db,db:
                 db.execute("BEGIN IMMEDIATE")
                 edof_daily.set_mode(db,form.get("policy"),form.get("previous"))
+                if form.get("policy")!=form.get("previous"):
+                    db.execute("UPDATE edof_recovery SET cancelled=1 WHERE day=?",(datetime.now(PARIS).date().isoformat(),))
             return dict(message="Réglage quotidien enregistré.")
         if operation != "check":
             data, view, _ = current_view(services)

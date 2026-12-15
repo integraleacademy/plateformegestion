@@ -442,3 +442,112 @@ def test_later_complete_read_supersedes_outdated_daily_check_instruction(site):
     assert "Relancez le contrôle" in markup()
     data["daily_check"].update(code="queued",at=data["checked"]-300)
     assert "catalogue vérifié depuis" not in markup()
+
+
+def _offline_recovery(site,monkeypatch):
+    client,data,records,issued=site
+    policy=_paris(site)
+    assert client.post("/sessions/edof",data=policy).status_code==200
+    data.update(online=False,complete=False,checked=time.time()-600)
+    data["history"][0].update(code="catalogue_partial",at=data["checked"])
+    now=edof.datetime.now(edof.PARIS).replace(hour=10)
+    class Clock(edof.datetime):
+        @classmethod
+        def fromtimestamp(cls,ts,tz=None):
+            return super().fromtimestamp(ts,tz).replace(hour=10)
+    monkeypatch.setattr(edof.edof_recovery,"datetime",Clock)
+    def form():
+        html=client.get("/sessions/edof?statut=a-venir").json["html"]
+        key=re.search('name="batch_key" value="([a-f0-9]+)"',html)
+        assert key and "Créer si absente" in html and "DESPINITIALPARIS20990906" in html
+        return dict(operation="catchup",csrf="valid",batch_key=key[1],confirmed="yes")
+    return form,now
+
+
+def test_recovery_requires_new_read_and_never_opens_or_duplicates(site,monkeypatch):
+    client,data,records,issued=site
+    form,now=_offline_recovery(site,monkeypatch)
+    records.extend([dict(records[1],id="desp3",date_debut="2099-10-04",date_fin="2099-12-02",date_exam="2099-12-03"),
+                    dict(records[1],id="desp4",date_debut="2099-10-25",date_fin="2099-12-16",date_exam="2099-12-17"),
+                    dict(records[1],id="internal",date_debut="2099-06-07",date_fin="2099-07-09",
+                         date_exam="2099-07-12",catalogue_gestion_only=True)])
+    form=form()
+    assert client.post("/sessions/edof",data={**form,"confirmed":""}).status_code==409
+    assert client.post("/sessions/edof",data={**form,"batch_key":"bad"}).status_code==409
+    assert client.post("/sessions/edof",data=form).status_code==200
+    assert client.post("/sessions/edof",data=form).status_code==409
+    assert "3 sur 3 à traiter" in client.get("/sessions/edof?statut=a-venir").json["html"]
+    _run_daily(site)
+    data["online"]=True
+    edof.edof_daily.scan(host,edof,now.replace(hour=17,minute=48))
+    edof.edof_daily.scan(host,edof,now.replace(hour=18,minute=3))
+    assert not issued
+    _run_daily(site)
+    _run_daily(site)
+    assert len(issued)==1 and _claim(issued[-1]).json=={"operation":"check"}
+    data.update(complete=True,checked=time.time())
+    data["history"][0].update(code="catalogue_ready",at=time.time())
+    for i in range(3):
+        data["version"]="fresh"+str(i)
+        _run_daily(site)
+        intent=_claim(issued[-1]).json
+        assert intent["sid"]=="desp"+str(i+2)
+        assert intent["operation"]=="create" and intent["automatic"]
+        data["history"].insert(0,dict(code="running",operation="create",at=time.time(),automatic=True))
+        _run_daily(site)
+        assert len(issued)==i+2
+        data["rows"].append(dict(data["rows"][0],key=chr(98+i)*32,ref=intent["reference"],
+                                 start=intent["start"],end=intent["end"]))
+        data["history"][0].update(code="catalogue_confirmed")
+    _run_daily(site)
+    assert len(issued)==4
+
+
+@pytest.mark.parametrize("reason",["cancel","changed","mode","excluded","found","uncertain","read_error"])
+def test_catchup_protections(site,monkeypatch,reason):
+    client,data,records,issued=site
+    form,_=_offline_recovery(site,monkeypatch)
+    assert client.post("/sessions/edof",data=form()).status_code==200
+    if reason=="cancel":
+        html=client.get("/sessions/edof?statut=a-venir").json["html"]
+        ts=re.search('name="requested" value="([0-9.]+)"',html)[1]
+        assert client.post("/sessions/edof",data=dict(operation="cancel_catchup",csrf="valid",
+                            requested=ts,confirmed="yes")).status_code==200
+    elif reason=="mode":
+        assert client.post("/sessions/edof",data=dict(operation="policy",csrf="valid",previous="sync",
+                                                       policy="check",confirmed="yes")).status_code==200
+    elif reason=="changed":
+        records[1]["date_debut"]="2099-09-07"
+    elif reason=="excluded":
+        with edof.connect(host) as db:
+            edof.edof_daily.set_excluded(db,"desp2.base",True)
+    elif reason=="found":
+        data["rows"].append(dict(data["rows"][0],key="w"*32,ref="FOUND",
+                  start=records[1]["date_debut"],end=records[1]["date_fin"]))
+    data.update(online=True,complete=reason!="read_error",checked=time.time())
+    data["history"][0].update(code="catalogue_uncertain" if reason=="uncertain" else "catalogue_ready",at=time.time())
+    _run_daily(site)
+    assert not issued
+    _run_daily(site)
+    assert not issued
+
+
+def test_catchup_admin_approved_unsent_update_bound_to_old_dates(site,monkeypatch):
+    client,data,records,issued=site
+    form,_=_offline_recovery(site,monkeypatch)
+    records[0]["catalogue_aliases"]=[dict(slug="desp-dssp",centre="paris",start="2099-01-03",
+                                         end="2099-01-15",exam="2099-01-16")]
+    records[0].update(date_debut="2099-01-04",date_fin="2099-01-16",date_exam="2099-01-17")
+    with edof.connect(host) as db:
+        db.execute("INSERT INTO edof_auto_requests VALUES(?,?,?,?,?)",(
+            "unsent:sample","desp1.base",edof.datetime.now(edof.PARIS).date().isoformat(),"update",time.time()-800))
+    assert client.post("/sessions/edof",data=form()).status_code==200
+    data.update(online=True,complete=True,checked=time.time())
+    data["history"][0].update(code="catalogue_ready",at=time.time())
+    _run_daily(site)
+    intent=_claim(issued[-1]).json
+    assert intent["operation"]=="update" and intent["sid"]=="desp1"
+    assert (intent["start"],intent["end"])==("2099-01-04","2099-01-16")
+    data["history"][0].update(code="catalogue_uncertain",at=time.time())
+    _run_daily(site)
+    assert len(issued)==1

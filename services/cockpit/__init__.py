@@ -43,12 +43,11 @@ def director():
     if not register.has_access():
         if session.get("cockpit_unavailable"):
             return "Accès au registre indisponible. Reconnectez-vous dans quelques minutes.", 503
-        if request.endpoint in {"cockpit.home", "cockpit.achats_home"}:
-            return redirect(url_for("login", next=url_for(request.endpoint)))
+        if request.endpoint == "cockpit.home":
+            return redirect(url_for("login", next=url_for("cockpit.home")))
         abort(401)
     if request.method == "POST":
-        limit = 7 * 1024 * 1024 if request.endpoint == "cockpit.achats_write" else 32768
-        if not request.is_json or not request.content_length or request.content_length > limit:
+        if not request.is_json or not request.content_length or request.content_length > 32768:
             abort(400)
         supplied = request.headers.get("X-Cockpit-Token", "")
         if (
@@ -138,8 +137,3 @@ def save():
 @bp.get("/api/journal")
 def journal():
     return {"events": register.audit()}
-
-
-from . import achats
-
-achats.install(bp)

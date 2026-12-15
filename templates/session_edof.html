@@ -42,7 +42,7 @@
 <div class="ed-families" role="group" aria-label="Afficher les parcours EDOF par formation">
   {% for code,label in [('all','Toutes'),('APS','APS'),('A3P','A3P'),('SSIAP','SSIAP'),('DIRIGEANT','DESP')] %}
     {% set total = rows|length if code=='all' else rows|selectattr('formation','equalto',code)|list|length %}
-    <button type="button" data-ed-family="{{ code }}" aria-controls="ed-detail" aria-pressed="{{ 'true' if code=='all' else 'false' }}" {% if not total %}disabled{% endif %}>{{ label }} <strong>{{ total }}</strong></button>
+    <button type="button" data-ed-family="{{ code }}" data-ed-label="{{ 'Toutes formations' if code=='all' else label }}" aria-controls="ed-detail" aria-pressed="{{ 'true' if code=='all' else 'false' }}" {% if not total %}disabled{% endif %}>{{ label }} <strong>{{ total }}</strong></button>
   {% endfor %}
 </div>
 {% endif %}
@@ -58,6 +58,7 @@
     {% if view.previous_read %}{{ view.last.message }} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
     {% elif view.busy %}{{ view.last.message }}
     {% elif not view.online %}Contrôle automatique à la connexion du jour. Hors veille, ouvre Intégrale EDOF pour activer la connexion.
+    {% elif not view.fresh and view.last.code in ('catalogue_ready','catalogue_confirmed','catalogue_partial') %}Clique sur « Vérifier » pour actualiser les résultats et pouvoir modifier ou supprimer une fiche.
     {% elif view.current and view.last.code == 'catalogue_partial' and view.undated %}
       Relevé partiel · {{ view.dated_count }} fiche{{ 's' if view.dated_count != 1 }} datée{{ 's' if view.dated_count != 1 }} et {{ view.undated|length }} référence{{ 's' if view.undated|length > 1 }} sans dates exploitables, toutes périodes confondues. Voir l’historique.
     {% elif view.last.code and view.last.code not in ('catalogue_ready','catalogue_confirmed') %}{{ view.last.message }}
@@ -73,10 +74,10 @@
   <table>
     <thead><tr><th>Parcours et centre</th><th>Planning</th><th>Catalogue EDOF</th><th>Actions sur EDOF</th></tr></thead>
     <tbody>{% for r in rows %}
-      <tr data-ed-tone="{{ r.tone }}" data-ed-course="{{ r.formation }}">
-        <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}</th>
+      <tr data-ed-tone="{{ r.tone }}" data-ed-course="{{ r.formation }}" {% if r.status=='Écart de dates' %}data-ed-gap{% endif %}>
+        <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}{% if r.gestion_only %}<small>Diffusion locale · Gestion Stagiaires uniquement</small>{% endif %}</th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
-        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif view.current %}Aucune fiche identifiée{% else %}—{% endif %}</td>
+        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
         <td>{{ manage(r) }}</td>
       </tr>
     {% endfor %}</tbody>
@@ -101,7 +102,7 @@
 {% for sid, group in rows|groupby('sid') %}
   <template data-ed-source="{{ sid }}">
     <section class="cn-card ed-card" aria-label="Intégrale EDOF">
-      <div><strong>INTÉGRALE EDOF</strong><a class="cn-ref" href="#edof">Voir le suivi ↑</a></div>
+      <div><strong>INTÉGRALE EDOF</strong><a class="cn-ref" href="#edof" data-ed-show="{{ group[0].formation }}">Voir le suivi ↑</a></div>
       {% for r in group %}
         <div class="ed-variant"><span>{{ r.label }}</span>{{ badge(r) }}</div>
         {% if r.remote %}<small>{{ r.remote.ref }} · {{ period(r.remote.start,r.remote.end) }}{{ edof_info(r.remote) }}</small>{% endif %}

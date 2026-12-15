@@ -6,8 +6,9 @@
   const head = panel.querySelector('#ed-head');
   const body = panel.querySelector('#ed-content');
   const feedback = panel.querySelector('#ed-feedback');
-  let timer, loading = false, sending = false, expanded = false, filter = 'all', history = false;
-  let family = 'all';
+  let timer, loading = false, sending = false, expanded = location.hash === '#edof', filter = 'all', history = false;
+  const planningFamily = new URLSearchParams(location.search).get('formation');
+  let family = expanded && planningFamily ? planningFamily : 'all';
   const templates = new Map();
 
   // A service restart may interrupt a read. Retry only the local status GET,
@@ -30,19 +31,34 @@
     const families = Array.from(body.querySelectorAll('[data-ed-family]'));
     if (!families.some(b => b.dataset.edFamily === family && !b.disabled)) family = 'all';
     if (filter === 'ok' && !head.querySelector('[data-ed-filter="ok"]')) filter = 'all';
+    const familyLabel = panel.querySelector('[data-ed-family-label]');
+    if (familyLabel) familyLabel.textContent = families.find(b => b.dataset.edFamily === family)?.dataset.edLabel || 'Toutes formations';
     for (const button of families) {
       button.setAttribute('aria-pressed', String(button.dataset.edFamily === family));
     }
+    const rows = Array.from(detail.querySelectorAll('[data-ed-tone]'));
+    const selected = rows.filter(r => family === 'all' || r.dataset.edCourse === family);
+    const ok = selected.filter(r => r.dataset.edTone === 'ok').length;
+    const gaps = selected.filter(r => r.hasAttribute('data-ed-gap')).length;
+    const labels = {
+      all:[selected.length,' parcours'],
+      ok:[ok,ok === 1 ? ' conforme' : ' conformes'],
+      todo:[selected.length-ok, ' à vérifier' + (gaps ? ` dont ${gaps} écart${gaps > 1 ? 's' : ''} de dates` : '')]
+    };
     const toggle = head.querySelector('[data-ed-filter="toggle"]');
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
       for (const button of head.querySelectorAll('.cn-filter')) {
-        if (expanded && family === 'all' && button.dataset.edFilter === filter) button.setAttribute('aria-current','true');
+        const [count, text] = labels[button.dataset.edFilter];
+        const number = document.createElement('strong');
+        number.textContent = count;
+        button.replaceChildren(number,text);
+        if (expanded && button.dataset.edFilter === filter) button.setAttribute('aria-current','true');
         else button.removeAttribute('aria-current');
       }
     }
-    for (const row of detail.querySelectorAll('[data-ed-tone]')) {
+    for (const row of rows) {
       row.hidden = (family !== 'all' && row.dataset.edCourse !== family) ||
         (filter !== 'all' && (filter === 'ok') !== (row.dataset.edTone === 'ok'));
     }
@@ -142,6 +158,13 @@
   }
 
   document.addEventListener('click', event => {
+    const source = event.target.closest('[data-ed-show]');
+    if (source) {
+      family = source.dataset.edShow;
+      filter = 'all';
+      expanded = true;
+      showFilters();
+    }
     const button = event.target.closest('button');
     if (!button || sending) return;
     if (button.hasAttribute('data-ed-reload')) refresh();
@@ -154,7 +177,7 @@
     if (button.hasAttribute('data-ed-filter')) {
       const selected = button.dataset.edFilter;
       if (selected === 'toggle') expanded = !expanded;
-      else { expanded = true; filter = selected; family = 'all'; }
+      else { expanded = true; filter = selected; }
       showFilters();
     }
     if (button.hasAttribute('data-ed-history')) { history = !history; showFilters(); }

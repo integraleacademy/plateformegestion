@@ -100,7 +100,8 @@ def slots(services, records):
                 previous.append((former or alias.get("start"), alias.get("end"), alias.get("exam")))
             result[slot] = dict(slot=slot, sid=sid, course=name, label="DESP" if name == "DIRIGEANT initial" else name,
                                 city=identity["centre"], start=begin, end=identity["end"], exam=identity["exam"],
-                                previous=previous, formation=item.get("formation"))
+                                previous=previous, formation=item.get("formation"),
+                                gestion_only=bool(item.get("catalogue_gestion_only")))
     return result
 
 

@@ -226,3 +226,19 @@ def test_direct_controls_target_the_right_session_in_table_and_cards(site):
     assert 'data-ed-manage="demo.base" data-ed-direct="delete"' not in html
     assert 'data-ed-manage="demo.base" data-ed-direct="link"' in html
     assert not issued
+
+
+def test_family_summary_keeps_local_distribution_separate_from_edof(site):
+    client,data,records,issued=site
+    records[0]["catalogue_gestion_only"]=True
+    data.update(complete=False)
+    data["history"][0]["code"]="catalogue_partial"
+    data["rows"].pop()
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert 'data-ed-label="SSIAP"' in html and 'data-ed-show="SSIAP"' in html
+    assert "Gestion Stagiaires uniquement" in html and "Présente sur EDOF" in html
+    assert "Présence non confirmée sur ce relevé" in html and "Non trouvée" not in html
+    data["checked"]-=1805
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "pour actualiser les résultats" in html and 'data-ed-confirm="delete"' not in html
+    assert not issued

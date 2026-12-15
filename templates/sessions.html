@@ -13,7 +13,7 @@
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='1') }}"></script>
   {% if edof_access %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='4') }}">
-  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='4') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='5') }}"></script>
   {% endif %}
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='cartes-20261126') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
@@ -86,7 +86,7 @@
       <div class="cn-top">
         <div class="cn-wrap">
           <span class="cn-symbol" aria-hidden="true">{{ icon('calendar') }}</span>
-          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · {{ status_labels[status] }} · Toutes formations</small></div>
+          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · {{ status_labels[status] }} · <span data-ed-family-label>Toutes formations</span></small></div>
         </div>
         <div class="cn-wrap" id="ed-head">
           <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Connexion EDOF ↗</a>

@@ -12,8 +12,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='2') }}">
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='1') }}"></script>
   {% if edof_access %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='1') }}">
-  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='2') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='2') }}">
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='3') }}"></script>
   {% endif %}
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='cartes-20261126') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
@@ -82,11 +82,11 @@
 
   {{ cnaps_panel(cnaps) }}
   {% if edof_access %}
-    <section class="cn-panel ed-panel" id="edof" aria-label="Intégrale EDOF" data-url="{{ url_for('edof_sessions', formation=formation or none, statut=status) }}" data-csrf="{{ session_location_csrf() }}">
+    <section class="cn-panel ed-panel" id="edof" aria-label="Intégrale EDOF" data-url="{{ url_for('edof_sessions', statut=status) }}" data-csrf="{{ session_location_csrf() }}">
       <div class="cn-top">
         <div class="cn-wrap">
           <span class="cn-symbol" aria-hidden="true">{{ icon('calendar') }}</span>
-          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · APS, A3P, SSIAP et DESP</small></div>
+          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · {{ status_labels[status] }} · Toutes formations</small></div>
         </div>
         <div class="cn-wrap" id="ed-head">
           <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Connexion EDOF ↗</a>

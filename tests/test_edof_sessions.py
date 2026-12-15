@@ -1,4 +1,6 @@
 from copy import deepcopy
+from html import unescape
+import re
 import time
 
 import pytest
@@ -115,6 +117,25 @@ def test_render_and_isolation(site):
         auth["admin_email"]="other"
     assert client.get("/sessions/edof").status_code == 403
     assert client.post("/sessions/edof",data={"csrf":"valid","operation":"check"}).status_code==403
+
+
+def test_edof_has_own_course_filters_and_preserves_planning_period(site):
+    client, data, records, issued = site
+    records.extend([local("aps", formation="APS"), local("apr", formation="A3P"),
+                    local("desp", formation="DIRIGEANT"),
+                    local("past", formation="APS", date_debut="2020-01-01", date_fin="2020-01-04")])
+    page = client.get("/sessions?formation=SSIAP&statut=a-venir").get_data(as_text=True)
+    assert re.findall('data-session-id="([^"]+)"', page) == ["demo"]
+    panel = unescape(re.search(r'id="edof"[^>]+data-url="([^"]+)"', page)[1])
+    assert panel == "/sessions/edof?statut=a-venir"
+    html = client.get(panel).json["html"]
+    for code, count in (("all", 5), ("APS", 1), ("A3P", 1), ("SSIAP", 2), ("DIRIGEANT", 1)):
+        assert re.search(fr'data-ed-family="{code}"[^>]+>[^<]+<strong>{count}</strong>', html)
+    assert 'data-ed-course="DIRIGEANT"' in html and 'data-ed-source="past"' not in html
+    assert 'data-ed-filter="ok"' in html
+    data.update(checked=None, history=[], rows=[])
+    assert 'data-ed-filter="ok"' not in client.get(panel).json["html"]
+    assert not issued
 
 
 @pytest.mark.parametrize("op", ["delete","close","update"])

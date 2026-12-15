@@ -9,6 +9,13 @@
 .ed-card { background:#f3f9f8; border-color:#d6e8e4; overflow-wrap:anywhere }
 .ed-card > div:first-child strong { color:#125f57 }
 .ed-panel .cn-filter, .ed-panel .cn-toggle { font-family:inherit }
+.ed-families { display:flex; flex-wrap:wrap; gap:7px; padding:0 18px 13px }
+.ed-families button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid #d5e4e3; color:#184c4a; background:white; border-radius:8px; padding:7px 12px; min-height:36px; font:inherit; font-size:.89rem; font-weight:650 }
+.ed-families button strong { font-variant-numeric:tabular-nums }
+.ed-families button:hover:not(:disabled) { background:#e6f4f0 }
+.ed-families button[aria-pressed="true"], .ed-families button[aria-pressed="true"]:hover { background:#134c4b; border-color:#134c4b; color:white }
+.ed-families button:disabled { opacity:.58; cursor:default }
+.ed-panel [hidden] { display:none !important }
 .ed-panel .ed-empty { color:var(--muted); padding:0 18px 14px; margin:0 }
 .ed-panel .cn-body h3 { margin:8px 0; font-size:1rem }
 .ed-log { display:grid; grid-template-columns:170px 1fr 2fr; gap:12px; border-top:1px solid var(--line); padding:9px 0 }
@@ -36,6 +43,8 @@
 #ed-dialog .cn-note { margin:16px 0 0 }
 #ed-dialog button:disabled { opacity:.64; cursor:wait }
 @media (max-width:810px) {
+  .ed-families { padding:0 12px 12px }
+  .ed-families button { flex:auto; padding:6px 9px; gap:5px }
   .ed-log { grid-template-columns:1fr; gap:4px }
   .ed-panel .cn-dates a { margin:0 }
   .ed-panel .cn-dates .ed-connection { justify-content:flex-start }

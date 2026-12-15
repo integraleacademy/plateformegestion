@@ -16,11 +16,19 @@
 <template data-ed-head>
   {% if rows %}
     <button type="button" data-ed-filter="all" aria-controls="ed-detail" class="cn-filter cn-all"><strong>{{ rows|length }}</strong> parcours</button>
-    <button type="button" data-ed-filter="ok" aria-controls="ed-detail" class="cn-filter cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</button>
+    {% if view.current %}<button type="button" data-ed-filter="ok" aria-controls="ed-detail" class="cn-filter cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</button>{% endif %}
     <button type="button" data-ed-filter="todo" aria-controls="ed-detail" class="cn-filter cn-warn"><strong>{{ todo }}</strong> à vérifier</button>
     <button type="button" data-ed-filter="toggle" aria-expanded="false" aria-controls="ed-detail" class="cn-toggle">Voir le détail ↓</button>
   {% endif %}
 </template>
+{% if rows %}
+<div class="ed-families" role="group" aria-label="Afficher les parcours EDOF par formation">
+  {% for code,label in [('all','Toutes'),('APS','APS'),('A3P','A3P'),('SSIAP','SSIAP'),('DIRIGEANT','DESP')] %}
+    {% set total = rows|length if code=='all' else rows|selectattr('formation','equalto',code)|list|length %}
+    <button type="button" data-ed-family="{{ code }}" aria-controls="ed-detail" aria-pressed="{{ 'true' if code=='all' else 'false' }}" {% if not total %}disabled{% endif %}>{{ label }} <strong>{{ total }}</strong></button>
+  {% endfor %}
+</div>
+{% endif %}
 <div class="cn-dates">
   <span>Dernier contrôle <strong>{{ stamp(view.checked) }}</strong></span>
   <span class="ed-connection {{ 'is-live' if view.online }}">{{ 'Connexion active' if view.online else 'Connexion en attente' }}</span>
@@ -45,7 +53,7 @@
   <table>
     <thead><tr><th>Parcours et centre</th><th>Planning</th><th>Catalogue EDOF</th><th>Suivi</th></tr></thead>
     <tbody>{% for r in rows %}
-      <tr data-ed-tone="{{ r.tone }}">
+      <tr data-ed-tone="{{ r.tone }}" data-ed-course="{{ r.formation }}">
         <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a></th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
         <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }} · {{ edof_info(r.remote) }}</small>{% else %}—{% endif %}</td>

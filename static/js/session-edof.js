@@ -7,6 +7,7 @@
   const body = panel.querySelector('#ed-content');
   const feedback = panel.querySelector('#ed-feedback');
   let timer, loading = false, sending = false, expanded = false, filter = 'all', history = false;
+  let family = 'all';
   const templates = new Map();
 
   // A service restart may interrupt a read. Retry only the local status GET,
@@ -26,16 +27,24 @@
     const detail = body.querySelector('#ed-detail');
     if (!detail) return;
     detail.hidden = !expanded;
+    const families = Array.from(body.querySelectorAll('[data-ed-family]'));
+    if (!families.some(b => b.dataset.edFamily === family && !b.disabled)) family = 'all';
+    if (filter === 'ok' && !head.querySelector('[data-ed-filter="ok"]')) filter = 'all';
+    for (const button of families) {
+      button.setAttribute('aria-pressed', String(button.dataset.edFamily === family));
+    }
     const toggle = head.querySelector('[data-ed-filter="toggle"]');
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
       for (const button of head.querySelectorAll('.cn-filter')) {
-        button.setAttribute('aria-current', String(expanded && button.dataset.edFilter === filter));
+        if (expanded && family === 'all' && button.dataset.edFilter === filter) button.setAttribute('aria-current','true');
+        else button.removeAttribute('aria-current');
       }
     }
     for (const row of detail.querySelectorAll('[data-ed-tone]')) {
-      row.hidden = filter !== 'all' && (filter === 'ok') !== (row.dataset.edTone === 'ok');
+      row.hidden = (family !== 'all' && row.dataset.edCourse !== family) ||
+        (filter !== 'all' && (filter === 'ok') !== (row.dataset.edTone === 'ok'));
     }
     detail.querySelector('[data-ed-empty]').hidden = !!detail.querySelector('[data-ed-tone]:not([hidden])');
     body.querySelector('#ed-history').hidden = !history;
@@ -136,10 +145,16 @@
     const button = event.target.closest('button');
     if (!button || sending) return;
     if (button.hasAttribute('data-ed-reload')) refresh();
+    if (button.hasAttribute('data-ed-family')) {
+      family = button.dataset.edFamily;
+      filter = 'all';
+      expanded = true;
+      showFilters();
+    }
     if (button.hasAttribute('data-ed-filter')) {
       const selected = button.dataset.edFilter;
       if (selected === 'toggle') expanded = !expanded;
-      else { expanded = true; filter = selected; }
+      else { expanded = true; filter = selected; family = 'all'; }
       showFilters();
     }
     if (button.hasAttribute('data-ed-history')) { history = !history; showFilters(); }

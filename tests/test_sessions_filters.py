@@ -75,6 +75,11 @@ def test_sync_tab_groups_followups_and_keeps_card_links_and_permissions(dashboar
     assert 'id="cn-future"' in sync and 'id="catalogue"' not in sync
     assert 'formation=A3P&amp;statut=a-venir&amp;cnaps=toutes#cn-future' in listing
     assert 'data-ed-card="future"' in listing
+    assert 'data-url="/sessions/edof"' in sync
+    assert 'Filtrer' not in sync and 'cn-filter' not in sync
+    assert 'cn-stat cn-all' in sync and 'id="cn-other-course"' in sync
+    old_link = dashboard.get("/sessions?formation=SSIAP&statut=terminees&cnaps=synchronisees").get_data(as_text=True)
+    assert 'id="cn-future"' in old_link and 'id="cn-other-course"' in old_link
     assert 'id="ed-dialog"' in listing.split('</main>', 1)[1]
 
 

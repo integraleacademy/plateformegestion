@@ -73,6 +73,7 @@ h1 { margin:5px 0 4px; font-size:clamp(31px,3.3vw,47px); font-weight:680; line-h
 .metric[aria-current] .metric-icon { color:var(--gold); background:#ffffff12 }
 .metric[aria-current] .metric-caption { color:#d3dde3 }
 .metric[aria-current] .metric-arrow { color:var(--gold) }
+.metrics[hidden] + .session-tabs { margin-top:17px }
 .session-tabs {
   display:flex;
   gap:5px;

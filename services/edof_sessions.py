@@ -380,17 +380,21 @@ def register(app, services):
                 response = jsonify(submit(request.form))
             else:
                 _, view, records = current_view(services)
-                now = datetime.now()  # Same civil day as sessions_home.
-                formation, status = request.args.get("formation"), request.args.get("statut","en-cours")
-                shown = set()
-                for r in records:
-                    state = services.session_dashboard_status(r,services.parse_date(r.get("date_debut")),
-                                                               services.parse_date(r.get("date_fin")),now.date())
-                    if (not formation or r.get("formation")==formation) and status in (state,"toutes"):
-                        shown.add(r.get("id"))
-                rows = sorted([row for row in view["items_by_slot"].values() if row["sid"] in shown],
-                              key=lambda row: (row["start"],row["label"]))
+                # The planning filters never restrict the catalogue. Only upcoming
+                # sessions are in scope for the daily sync. Keep the others visible.
+                today = datetime.now(PARIS).date()
+                periods = {
+                    record["id"]: services.session_dashboard_status(record,
+                        services.parse_date(record.get("date_debut")),
+                        services.parse_date(record.get("date_fin")), today)
+                    for record in records if record.get("id")
+                }
+                groups = {"a-venir": [], "incomplet": [], "en-cours": [], "terminees": []}
+                rows = sorted(view["items_by_slot"].values(), key=lambda row: (row["start"],row["label"]))
+                for row in rows:
+                    groups[periods[row["sid"]]].append(row)
                 response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
+                    groups=groups, upcoming=groups["a-venir"],
                     cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,
                     stamp=lambda t:datetime.fromtimestamp(t,PARIS).strftime("%d/%m/%Y à %H h %M") if t else "En attente"))
         except (Unavailable, sqlite3.Error, OSError) as exc:

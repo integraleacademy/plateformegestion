@@ -44,8 +44,8 @@
 {% endmacro %}
 
 {% macro cnaps_panel(data) %}
-  {% set view = request.args.get('cnaps','') %}
-  {% set expanded = view in ('toutes', 'synchronisees', 'a-traiter') %}
+  {% set expanded = request.args.get('cnaps') in ('toutes', 'synchronisees', 'a-traiter') %}
+  {% set view = 'toutes' if expanded else '' %}
   <section class="cn-panel" id="cnaps" aria-labelledby="cn-heading">
     <div class="cn-top">
       <div class="cn-wrap">
@@ -53,12 +53,12 @@
         <div><h2 id="cn-heading">Synchronisation CNAPS</h2><small>APS et A3P · Puget-sur-Argens · Sessions à venir et examens en attente</small></div>
       </div>
       {% if not data.unavailable %}
-        <nav class="cn-wrap" aria-label="Filtrer le suivi CNAPS">
-          {% for key, n, label, tone in [('toutes',data.rows|length,'sessions' if data.rows|length != 1 else 'session','all'),('synchronisees',data.ok,'synchronisées' if data.ok != 1 else 'synchronisée','ok'),('a-traiter',data.todo,'non synchronisées' if data.todo != 1 else 'non synchronisée','warn')] %}
-            <a class="cn-filter cn-{{ tone }}" href="{{ link(key) }}" {% if view == key %}aria-current="true"{% endif %}><strong>{{ n }}</strong> {{ label }}</a>
+        <div class="cn-wrap cn-stats">
+          {% for n, label, tone in [(data.rows|length,'sessions' if data.rows|length != 1 else 'session','all'),(data.ok,'synchronisées' if data.ok != 1 else 'synchronisée','ok'),(data.todo,'non synchronisées' if data.todo != 1 else 'non synchronisée','warn' if data.todo else 'ok')] %}
+            <span class="cn-stat cn-{{ tone }}"><strong>{{ n }}</strong> {{ label }}</span>
           {% endfor %}
           <a class="cn-toggle" href="{{ link('' if expanded else 'toutes') }}">{{ 'Réduire ↑' if expanded else 'Voir le détail ↓' }}</a>
-        </nav>
+        </div>
       {% endif %}
     </div>
     {% if data.unavailable %}
@@ -101,7 +101,7 @@
       {% if data.log and data.log[0].result in ('erreur','partiel') %}<p class="cn-note">{{ data.log[0].title }} · {{ data.log[0].detail }}. Les dernières confirmations sont conservées.</p>{% endif %}
       {% if data.initialized and data.todo == 1 and not expanded %}
         {% set issue = data.rows|rejectattr('ok')|first %}
-        <a class="cn-note" href="{{ link('a-traiter') }}"><strong>{{ issue.label }} · {{ stamp(issue.start) }}</strong> · {% for label, item in [('Formation',issue.F),('Examen',issue.E)] if item.tone != 'ok' %}{{ label }} · {{ item.label|lower }}{% if item.remote and item.remote != item.planned %} · {{ stamp(item.planned) }} sur la plateforme, {{ stamp(item.remote) }} au CNAPS{% endif %} {% endfor %} →</a>
+        <a class="cn-note" href="{{ link('toutes', 'cn-' ~ issue.sid) }}"><strong>{{ issue.label }} · {{ stamp(issue.start) }}</strong> · {% for label, item in [('Formation',issue.F),('Examen',issue.E)] if item.tone != 'ok' %}{{ label }} · {{ item.label|lower }}{% if item.remote and item.remote != item.planned %} · {{ stamp(item.planned) }} sur la plateforme, {{ stamp(item.remote) }} au CNAPS{% endif %} {% endfor %} →</a>
       {% endif %}
       {% if expanded %}
         <div class="cn-body">
@@ -109,7 +109,7 @@
             <table aria-label="État des déclarations CNAPS par session">
               <thead><tr><th scope="col">Session</th><th scope="col">Formation</th><th scope="col">Examen</th></tr></thead>
               <tbody>
-              {% for row in data.rows if view == 'toutes' or (row.ok and view == 'synchronisees') or (not row.ok and view == 'a-traiter') %}
+              {% for row in data.rows %}
                 <tr id="cn-{{ row.sid }}" {% if not row.ok %}class="cn-pending"{% endif %}>
                   <th scope="row">
                     {% if row.exists %}<a class="cn-ref" href="{{ url_for('session_detail', sid=row.sid) }}">{{ row.label }} →</a>{% else %}{{ row.label }}{% endif %}
@@ -118,7 +118,7 @@
                   </th>
                   {{ cell(row.F, 'F') }}{{ cell(row.E, 'E') }}
                 </tr>
-              {% else %}<tr><td colspan="3">Aucune session dans cette sélection.</td></tr>{% endfor %}
+              {% else %}<tr><td colspan="3">Aucune session à suivre.</td></tr>{% endfor %}
               </tbody>
             </table>
           </div>

@@ -6,9 +6,9 @@
   const head = panel.querySelector('#ed-head');
   const body = panel.querySelector('#ed-content');
   const feedback = panel.querySelector('#ed-feedback');
-  let timer, loading = false, sending = false, expanded = location.hash === '#edof', filter = 'all', history = false;
-  const planningFamily = new URLSearchParams(location.search).get('formation');
-  let family = expanded && planningFamily ? planningFamily : 'all';
+  const linkedRow = () => location.hash.startsWith('#edof-');
+  let timer, loading = false, sending = false, expanded = location.hash === '#edof' || linkedRow(), history = false;
+  let scrollToRow = linkedRow();
   const templates = new Map();
 
   // A service restart may interrupt a read. Retry only the local status GET,
@@ -28,54 +28,32 @@
     destination.hidden = !msg;
   }
 
-  function showFilters() {
+  function showDetails() {
     const detail = body.querySelector('#ed-detail');
     if (!detail) return;
     detail.hidden = !expanded;
-    const families = Array.from(body.querySelectorAll('[data-ed-family]'));
-    if (!families.some(b => b.dataset.edFamily === family && !b.disabled)) family = 'all';
-    if (filter === 'ok' && !head.querySelector('[data-ed-filter="ok"]')) filter = 'all';
-    const familyLabel = panel.querySelector('[data-ed-family-label]');
-    if (familyLabel) familyLabel.textContent = families.find(b => b.dataset.edFamily === family)?.dataset.edLabel || 'Toutes formations';
-    for (const button of families) {
-      button.setAttribute('aria-pressed', String(button.dataset.edFamily === family));
-    }
-    const rows = Array.from(detail.querySelectorAll('[data-ed-tone]'));
-    const selected = rows.filter(r => family === 'all' || r.dataset.edCourse === family);
-    const ok = selected.filter(r => r.dataset.edTone === 'ok').length;
-    const excluded = selected.filter(r => r.dataset.edTone === 'excluded').length;
-    if (filter === 'excluded' && !excluded) filter = 'all';
-    const gaps = selected.filter(r => r.hasAttribute('data-ed-gap')).length;
-    const labels = {
-      all:[selected.length,' parcours'],
-      ok:[ok,ok === 1 ? ' conforme' : ' conformes'],
-      excluded:[excluded,' hors contrôle'],
-      todo:[selected.length-ok-excluded, ' à vérifier' + (gaps ? ` dont ${gaps} écart${gaps > 1 ? 's' : ''} de dates` : '')]
-    };
-    const toggle = head.querySelector('[data-ed-filter="toggle"]');
+    const toggle = head.querySelector('[data-ed-toggle]');
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
-      for (const button of head.querySelectorAll('.cn-filter,.ed-paused')) {
-        const [count, text] = labels[button.dataset.edFilter];
-        button.hidden = button.dataset.edFilter === 'excluded' && !count;
-        const number = document.createElement('strong');
-        number.textContent = count;
-        button.replaceChildren(number,text);
-        if (expanded && button.dataset.edFilter === filter) button.setAttribute('aria-current','true');
-        else button.removeAttribute('aria-current');
-      }
     }
-    for (const row of rows) {
-      const tone = row.dataset.edTone;
-      const bucket = ['ok','excluded'].includes(tone) ? tone : 'todo';
-      row.hidden = (family !== 'all' && row.dataset.edCourse !== family) ||
-        (filter !== 'all' && filter !== bucket);
+    // The target may arrive after the browser has resolved the URL fragment.
+    const row = linkedRow() && document.getElementById(location.hash.slice(1));
+    detail.querySelector('.ed-selected')?.classList.remove('ed-selected');
+    if (row && detail.contains(row)) {
+      row.classList.add('ed-selected');
+      if (scrollToRow) row.scrollIntoView({block:'start'});
     }
-    detail.querySelector('[data-ed-empty]').hidden = !!detail.querySelector('[data-ed-tone]:not([hidden])');
+    scrollToRow = false;
     body.querySelector('#ed-history').hidden = !history;
     body.querySelector('[data-ed-history]')?.setAttribute('aria-expanded', String(history));
   }
+
+  window.addEventListener('hashchange', () => {
+    scrollToRow = linkedRow();
+    if (scrollToRow || location.hash === '#edof') expanded = true;
+    showDetails();
+  });
 
   function display(result) {
     // All markup is rendered and escaped by the same-origin Jinja template.
@@ -91,7 +69,7 @@
       card.hidden = !template;
       if (template) card.replaceChildren(template.content.cloneNode(true));
     }
-    showFilters();
+    showDetails();
     scheduleRead(result.busy ? 6000 : 60000);
   }
 
@@ -173,29 +151,11 @@
   }
 
   document.addEventListener('click', event => {
-    const source = event.target.closest('[data-ed-show]');
-    if (source) {
-      family = source.dataset.edShow;
-      filter = 'all';
-      expanded = true;
-      showFilters();
-    }
     const button = event.target.closest('button');
     if (!button || sending) return;
     if (button.hasAttribute('data-ed-reload')) refresh();
-    if (button.hasAttribute('data-ed-family')) {
-      family = button.dataset.edFamily;
-      filter = 'all';
-      expanded = true;
-      showFilters();
-    }
-    if (button.hasAttribute('data-ed-filter')) {
-      const selected = button.dataset.edFilter;
-      if (selected === 'toggle') expanded = !expanded;
-      else { expanded = true; filter = selected; }
-      showFilters();
-    }
-    if (button.hasAttribute('data-ed-history')) { history = !history; showFilters(); }
+    if (button.hasAttribute('data-ed-toggle')) { expanded = !expanded; showDetails(); }
+    if (button.hasAttribute('data-ed-history')) { history = !history; showDetails(); }
     if (button.hasAttribute('data-ed-check')) {
       const fields = new FormData();
       fields.set('operation','check');

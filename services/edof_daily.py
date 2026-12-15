@@ -27,6 +27,8 @@ def install(db):
     db.execute("""CREATE TABLE IF NOT EXISTS edof_auto_requests (
         fingerprint TEXT PRIMARY KEY, slot TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
         started REAL NOT NULL, UNIQUE(slot,day))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_readback (
+        id INTEGER PRIMARY KEY CHECK(id=1), event REAL NOT NULL, attempts INTEGER NOT NULL, last_read REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_local_log (
         slot TEXT NOT NULL, action TEXT NOT NULL, at REAL NOT NULL)""")
 
@@ -117,7 +119,9 @@ def decorate(view, data, excluded, policy, now):
                 and not any(x["start"]>=today for x in r["options"])):
             r["automatic"]="create"
     auto=view["latest_auto"] or {}
-    view["resolved_auto"]=bool(view["current"] and view["complete"] and not view["previous_read"] and
+    # Evidence for the status text only. A partial read cannot prove absence
+    # or authorise an automatic change.
+    view["auto_dates_seen"]=bool(view["current"] and not view["previous_read"] and
         view["checked"]>auto.get("at",0) and auto.get("operation") in ("create","update") and
         auto.get("code")!="catalogue_confirmed" and any(
           r["sid"]==auto.get("sid") and r["remote"] and r["remote"]["ref"]==auto.get("ref") and
@@ -174,6 +178,42 @@ def record_unsent(db,view):
                    (row["slot"],day,event["operation"],event["at"],event["at"]-600))
 
 
+def reserve_readback(db, view, now):
+    """Retry a catalogue read after the last automatic write, never the write.
+
+    A running catch-up already schedules its own checks. Once it is done, or
+    after a regular daily write, an interrupted read-back can otherwise leave
+    every course unverified until the next day.
+    """
+    if (view["busy"] or not view["online"] or (view.get("catchup") or {}).get("cancelled")
+            or 17*60+40 <= now.hour*60+now.minute < 18*60+5):
+        return False
+    for event in view["history"]:
+        if event.get("operation") != "check":
+            break
+        if event.get("code") not in ("catalogue_unavailable","catalogue_partial","catalogue_expired"):
+            return False
+    else:
+        return False
+    stamp = event.get("at")
+    if (not event.get("automatic") or event.get("operation") not in ("update","create")
+            or event.get("code") != "catalogue_uncertain" or not stamp
+            or datetime.fromtimestamp(stamp,PARIS).date() != now.date()
+            or time.time()-view["last"].get("at",0) < 32):
+        return False
+    db.execute("BEGIN IMMEDIATE")
+    if view["policy"] == "check" or mode(db) != view["policy"]:
+        return False
+    previous = db.execute("SELECT event,attempts,last_read FROM edof_readback WHERE id=1").fetchone()
+    attempts = 0
+    if previous and previous[0] == stamp:
+        attempts = previous[1]
+        if attempts >= 3 or time.time()-previous[2] < 300:
+            return False
+    db.execute("INSERT OR REPLACE INTO edof_readback VALUES(1,?,?,?)",(stamp,attempts+1,time.time()))
+    return True
+
+
 def scan(services,api,now):
     """One operation at a time, followed by EDOF's independent read-back.
     A persisted reservation is consumed even if the network reply is lost.
@@ -194,6 +234,13 @@ def scan(services,api,now):
         from . import edof_recovery
         if edof_recovery.scan(services,api,now,data,view):
             return
+    if not view["current"] or not view["complete"]:
+        with closing(api.connect(services)) as db,db:
+            readback = reserve_readback(db,view,now)
+        if readback:
+            api.issue(services, {"operation":"check"})
+            LOG.info("EDOF_AUTO readback operation=check")
+        return
     automatic=view.get("daily_check") or {}
     if (view["policy"]!=policy or view["busy"] or not view["fresh"] or not view["complete"] or not view["online"]
             or not automatic.get("at") or datetime.fromtimestamp(automatic["at"],PARIS).date()!=now.date()

@@ -113,29 +113,51 @@ def test_render_and_isolation(site):
     assert resp.status_code==200 and "no-store" in resp.headers["Cache-Control"]
     assert "SSIAP 1 + SST" in resp.json["html"] and "Supprimer sur EDOF" in resp.json["html"]
     assert '<b onclick="event()">' not in resp.json["html"] and "test-bridge" not in resp.json["html"]
-    assert 'data-ed-source="demo"' not in client.get("/sessions/edof?formation=APS&statut=a-venir").json["html"]
+    assert 'data-ed-source="demo"' in client.get("/sessions/edof?formation=APS&statut=a-venir").json["html"]
     with client.session_transaction() as auth:
         auth["admin_email"]="other"
     assert client.get("/sessions/edof").status_code == 403
     assert client.post("/sessions/edof",data={"csrf":"valid","operation":"check"}).status_code==403
 
 
-def test_edof_has_own_course_filters_and_preserves_planning_period(site):
+def test_edof_shows_all_courses_and_periods_independently_of_planning(site):
     client, data, records, issued = site
     records.extend([local("aps", formation="APS"), local("apr", formation="A3P"),
                     local("desp", formation="DIRIGEANT"),
+                    local("now", formation="APS", date_debut="2020-01-01", date_fin="2098-12-01"),
                     local("past", formation="APS", date_debut="2020-01-01", date_fin="2020-01-04")])
     page = client.get("/sessions?formation=SSIAP&statut=a-venir").get_data(as_text=True)
     assert re.findall('data-session-id="([^"]+)"', page) == ["demo"]
     panel = unescape(re.search(r'id="edof"[^>]+data-url="([^"]+)"', page)[1])
-    assert panel == "/sessions/edof?statut=a-venir"
+    assert panel == "/sessions/edof"
     html = client.get(panel).json["html"]
-    for code, count in (("all", 5), ("APS", 1), ("A3P", 1), ("SSIAP", 2), ("DIRIGEANT", 1)):
-        assert re.search(fr'data-ed-family="{code}"[^>]+>[^<]+<strong>{count}</strong>', html)
-    assert 'data-ed-course="DIRIGEANT"' in html and 'data-ed-source="past"' not in html
-    assert 'data-ed-filter="ok"' in html
+    assert 'data-ed-family' not in html and 'data-ed-filter' not in html
+    assert 'data-ed-toggle' in html and 'cn-stat cn-ok' in html
+    assert 'À venir · 5 parcours' in html and 'En cours · 1 parcours' in html and 'Terminées · 1 parcours' in html
+    # One mapped SSIAP variant has closed registrations. Only one of the five is OK.
+    assert '<strong>5</strong> à venir' in html and '<strong>4</strong> à vérifier' in html
+    assert html.count('data-ed-tone=') == 7
+    for sid in ("aps","apr","desp","demo","now","past"):
+        assert f'data-ed-source="{sid}"' in html
+    for query in ("?formation=APS&statut=en-cours","?statut=terminees","?formation=SSIAP&statut=a-venir"):
+        legacy = client.get(panel + query).json["html"]
+        assert legacy.count('data-ed-tone=') == 7 and 'À venir · 5 parcours' in legacy
     data.update(checked=None, history=[], rows=[])
-    assert 'data-ed-filter="ok"' not in client.get(panel).json["html"]
+    header = client.get(panel).json["html"].split("</template>",1)[0]
+    assert 'cn-stat cn-ok' not in header and 'à vérifier' not in header and 'En attente du premier contrôle' in header
+    assert not issued
+
+
+def test_catalogue_failure_is_one_incident_not_an_alert_for_every_session(site):
+    client, data, _, issued = site
+    data["history"][:0] = [
+        dict(code="catalogue_unavailable", operation="check", at=time.time(), message="Catalogue indisponible"),
+        dict(code="catalogue_uncertain", operation="update", at=time.time(), message="Résultat non confirmé"),
+    ]
+    html = client.get("/sessions/edof").json["html"]
+    head = html.split("</template>",1)[0]
+    assert 'Catalogue à relire' in head and 'à vérifier' not in head and 'conformes' not in head
+    assert 'en attente d’une nouvelle lecture' in html and 'data-ed-confirm="update"' not in html
     assert not issued
 
 
@@ -202,7 +224,7 @@ def test_catalogue_refresh_keeps_last_results_but_no_write_access(site):
         card = result(data)["demo.base"]
         assert card["tone"]=="ok" and not card["operations"]
         html = client.get("/sessions/edof?statut=a-venir").json["html"]
-        assert 'data-ed-filter="ok"' in html and "Contrôle en cours</span>" not in html
+        assert 'cn-stat cn-ok' in html and "Contrôle en cours</span>" not in html
         assert 'Résultats du dernier contrôle affichés' in html
         assert re.search(r'data-ed-direct="delete"\s+disabled',html)
         assert 'data-ed-confirm="delete"' not in html
@@ -236,7 +258,8 @@ def test_family_summary_keeps_local_distribution_separate_from_edof(site):
     data["history"][0]["code"]="catalogue_partial"
     data["rows"].pop()
     html=client.get("/sessions/edof?statut=a-venir").json["html"]
-    assert 'data-ed-label="SSIAP"' in html and 'data-ed-show="SSIAP"' in html
+    assert 'href="#edof-demo.sst" data-ed-show' in html and 'id="edof-demo.sst"' in html
+    assert '<strong>1</strong> non confirmé' in html and '<strong>1</strong> conforme' in html
     assert "Gestion Stagiaires uniquement" in html and "Présente sur EDOF" in html
     assert "Présence non confirmée sur ce relevé" in html and "Non trouvée" not in html
     data["checked"]-=1805
@@ -551,3 +574,63 @@ def test_catchup_admin_approved_unsent_update_bound_to_old_dates(site,monkeypatc
     data["history"][0].update(code="catalogue_uncertain",at=time.time())
     _run_daily(site)
     assert len(issued)==1
+
+
+def test_uncertain_last_write_retries_only_the_read_and_stops_at_three(site, monkeypatch):
+    client, data, _, issued = site
+    assert client.post("/sessions/edof", data=_paris(site)).status_code == 200
+    _run_daily(site)
+    intent = _claim(issued.pop()).json
+    assert intent["operation"] == "create"
+    clock = edof.datetime.now(edof.PARIS).replace(hour=10, minute=0)
+    stamp = clock.timestamp()
+    data["history"].insert(0, dict(operation="create", code="catalogue_uncertain", automatic=True,
+        at=stamp, ref=intent["reference"], sid=intent["sid"], start=intent["start"], end=intent["end"]))
+    for delay, expected in [(10,0),(35,1),(60,1),(340,2),(650,3),(1000,3)]:
+        monkeypatch.setattr(time, "time", lambda: stamp+delay)
+        edof.edof_daily.scan(host,edof,clock+timedelta(seconds=delay))
+        if len(issued)>0 and data["history"][0]["operation"]=="create":
+            data["history"].insert(0, dict(operation="check",code="catalogue_unavailable",at=stamp+40))
+        assert len(issued)==expected
+    with edof.connect(host) as db:
+        assert db.execute("SELECT COUNT(*) FROM edof_auto_requests").fetchone()[0]==1
+        assert db.execute("SELECT attempts FROM edof_readback").fetchone()[0]==3
+    # The latest, non-expired ticket can only request a read.
+    monkeypatch.setattr(time, "time", lambda: stamp+651)
+    assert _claim(issued[-1]).json == {"operation":"check"}
+
+
+@pytest.mark.parametrize("reason",["manual","offline","busy","success","declared_window","rejected","cancelled","other_day"])
+def test_uncertain_write_readback_respects_other_work_and_rejections(site,monkeypatch,reason):
+    client, data, _, issued = site
+    assert client.post("/sessions/edof", data=_paris(site)).status_code == 200
+    now = edof.datetime.now(edof.PARIS).replace(hour=12)
+    if reason=="declared_window":
+        now=now.replace(hour=17,minute=48)
+    monkeypatch.setattr(time,"time",lambda:now.timestamp())
+    data["history"].insert(0,dict(operation="update",code="catalogue_uncertain",
+        automatic=reason!="manual",at=now.timestamp()-(86400 if reason=="other_day" else 600)))
+    data.update(online=reason!="offline",complete=False)
+    if reason in ("busy","success","rejected"):
+        code={"busy":"running","success":"catalogue_ready","rejected":"catalogue_rejected"}[reason]
+        data["history"].insert(0,dict(operation="check",code=code,at=now.timestamp()-120))
+    _,view,_=edof.current_view(host)
+    if reason=="cancelled":
+        view["catchup"]={"cancelled":True}
+    with edof.connect(host) as db:
+        assert not edof.edof_daily.reserve_readback(db,view,now)
+    assert not issued
+
+
+def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
+    client, data, _, issued = site
+    data["history"][0].update(code="catalogue_partial")
+    data.update(complete=False)
+    data["history"].append(dict(operation="update",code="catalogue_uncertain",automatic=True,
+        ref="S27A",sid="demo",start="2099-01-05",end="2099-01-15",at=time.time()-100))
+    html=client.get("/sessions/edof").json["html"]
+    assert "Dates retrouvées sur le relevé partiel" in html and "Dates confirmées depuis" not in html
+    data["history"][0].update(code="catalogue_ready")
+    data.update(complete=True)
+    assert "Dates confirmées depuis" in client.get("/sessions/edof").json["html"]
+    assert not issued

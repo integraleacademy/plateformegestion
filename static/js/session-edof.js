@@ -9,6 +9,13 @@
   let timer, loading = false, sending = false, expanded = false, filter = 'all', history = false;
   const templates = new Map();
 
+  // A service restart may interrupt a read. Retry only the local status GET,
+  // never a request to check or change the remote catalogue.
+  function scheduleRead(delay) {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (!document.hidden) refresh(); }, delay);
+  }
+
   function notice(msg) {
     const destination = dialog.open ? dialog.querySelector('[role=alert]') : feedback;
     destination.textContent = msg || '';
@@ -50,7 +57,7 @@
       if (template) card.replaceChildren(template.content.cloneNode(true));
     }
     showFilters();
-    timer = setTimeout(() => { if (!document.hidden) refresh(); }, result.busy ? 6000 : 60000);
+    scheduleRead(result.busy ? 6000 : 60000);
   }
 
   async function fetchResult(options) {
@@ -73,9 +80,11 @@
       feedback.hidden = true;
     } catch (error) {
       notice(error.message);
+      templates.clear();
       body.replaceChildren();
       head.innerHTML = '<button type="button" class="cn-toggle" data-ed-reload>Réessayer</button>';
       for (const card of document.querySelectorAll('[data-ed-card]')) card.hidden = true;
+      scheduleRead(30000);
     } finally {
       loading = false;
     }
@@ -96,6 +105,7 @@
       if (dialog.open) dialog.close();
     } catch (error) {
       notice(error.message || 'La demande reste à vérifier dans l’historique.');
+      scheduleRead(30000);
       if (['delete','update','open','close'].includes(fields.get('operation'))) {
         submit.textContent = 'Vérifier avant un nouvel envoi';
         if (dialog.open) dialog.querySelector('.ed-recheck')?.removeAttribute('hidden');

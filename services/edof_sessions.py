@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, jsonify, render_template, request, session
 import requests
 
-from services import session_catalogue
+from services import session_catalogue, edof_daily
 
 PARIS = ZoneInfo("Europe/Paris")
 BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
@@ -26,7 +26,7 @@ CLAIM = "/api/integrations/edof-sessions/claim"
 COURSES = {"aps":"APS", "a3p-apr":"A3P", "desp-dssp":"DIRIGEANT initial",
            "ssiap-1":"SSIAP 1", "ssiap-2":"SSIAP 2", "ssiap-3":"SSIAP 3"}
 CITIES = {"puget":"Puget-sur-Argens", "paris":"Paris", "arpajon":"Arpajon-sur-Cère"}
-OPERATIONS = {"update":"Modifier les dates", "open":"Ouvrir les inscriptions",
+OPERATIONS = {"create":"Créer sur EDOF","update":"Modifier les dates", "open":"Ouvrir les inscriptions",
               "close":"Fermer les inscriptions", "delete":"Supprimer sur EDOF"}
 STATES = {"active":"Active", "validee":"Validée", "brouillon":"Brouillon", "archivee":"Archivée"}
 REGISTRATIONS = {"open":"Inscriptions ouvertes", "closed":"Inscriptions fermées"}
@@ -50,6 +50,7 @@ def connect(services):
         slot TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE, updated REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_tickets (
         hash TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
+    edof_daily.install(db)
     return db
 
 
@@ -210,6 +211,31 @@ def ticket_hash(ticket):
     return hashlib.sha256(ticket.encode()).hexdigest()
 
 
+def current_view(services):
+    data=exchange()
+    records=services.load_sessions()["sessions"]
+    planning=slots(services,records)
+    with closing(connect(services)) as db:
+        links=dict(db.execute("SELECT slot,target FROM edof_links"))
+        excluded={r[0] for r in db.execute("SELECT slot FROM edof_exclusions")}
+        policy=edof_daily.mode(db)
+        changes=db.execute("SELECT slot,action,at FROM edof_local_log ORDER BY at DESC LIMIT 10").fetchall()
+    now=time.time()
+    view=compare(planning,data,links,now)
+    edof_daily.decorate(view,data,excluded,policy,now)
+    view["changes"]=[dict(item=planning.get(s),action=a,at=t) for s,a,t in changes]
+    return data,view,records
+
+
+def issue(services,intent,slot="",expected=""):
+    ticket=secrets.token_hex(32)
+    payload=dict(intent,_slot=slot,_expected=expected)
+    with closing(connect(services)) as db,db:
+        db.execute("DELETE FROM edof_tickets WHERE expires<=?",(time.time(),))
+        db.execute("INSERT INTO edof_tickets VALUES(?,?,?)",(ticket_hash(ticket),time.time()+60,json.dumps(payload)))
+    return exchange(ticket)
+
+
 def register(app, services):
     @app.post(CLAIM)
     def edof_claim():
@@ -226,27 +252,58 @@ def register(app, services):
             if not row:
                 abort(403)
             db.execute("DELETE FROM edof_tickets WHERE hash=?", (ticket_hash(ticket),))
-        response = jsonify(json.loads(row[0]))
+        intent=json.loads(row[0])
+        slot, expected=intent.pop("_slot",""),intent.pop("_expected","")
+        if intent["operation"]!="check":
+            local=slots(services,services.load_sessions()["sessions"]).get(slot)
+            if not local or revision(local,intent["version"])!=expected:
+                abort(409)
+            with closing(connect(services)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?",(slot,)).fetchone():
+                    abort(409)
+                if intent.get("automatic"):
+                    mode=edof_daily.mode(db)
+                    if (mode!="sync" and not (mode=="dates" and intent["operation"]=="update")) or local["gestion_only"]:
+                        abort(409)
+                    current_link=db.execute("SELECT target FROM edof_links WHERE slot=?",(slot,)).fetchone()
+                    if current_link and (intent["operation"]=="create" or current_link[0]!=intent["key"]):
+                        abort(409)
+                elif intent["operation"]=="delete":
+                    # Do not recreate a session that the admin asked to remove,
+                    # even if the outcome of the remote request is not yet known.
+                    edof_daily.set_excluded(db,slot,True)
+        response = jsonify(intent)
         response.headers["Cache-Control"] = "no-store"
         return response
-
-    def current():
-        data = exchange()
-        records = services.load_sessions()["sessions"]
-        planning = slots(services, records)
-        with closing(connect(services)) as db:
-            links = dict(db.execute("SELECT slot,target FROM edof_links"))
-        return data, compare(planning, data, links, time.time()), records
 
     def submit(form):
         operation = form.get("operation")
         intent = {"operation":operation}
+        slot=expected=""
+        if operation=="policy":
+            if form.get("confirmed")!="yes":
+                raise ValueError("Confirme le fonctionnement quotidien choisi.")
+            with closing(connect(services)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                edof_daily.set_mode(db,form.get("policy"),form.get("previous"))
+            return dict(message="Réglage quotidien enregistré.")
         if operation != "check":
-            data, view, _ = current()
+            data, view, _ = current_view(services)
             slot = form.get("slot", "")
             local = view["items_by_slot"].get(slot)
-            if not local or local["revision"] != form.get("revision") or view["busy"]:
+            if not local or local["revision"] != form.get("revision"):
                 raise ValueError("Le planning ou le catalogue a changé. Actualisez le suivi.")
+            expected=local["revision"]
+            if operation in ("exclude","include"):
+                if form.get("confirmed")!="yes" or (operation=="include")!=local["excluded"]:
+                    raise ValueError("Confirme ce changement sur la fiche à jour.")
+                with closing(connect(services)) as db,db:
+                    db.execute("BEGIN IMMEDIATE")
+                    edof_daily.set_excluded(db,slot,operation=="exclude")
+                return dict(message="Session exclue du contrôle." if operation=="exclude" else "Session réintégrée au contrôle.")
+            if local["excluded"] or view["busy"]:
+                raise ValueError("Vérifiez le suivi de cette session avant toute action.")
             target = form.get("key")
             if operation in ("link","unlink"):
                 with closing(connect(services)) as db, db:
@@ -261,6 +318,14 @@ def register(app, services):
                             raise ValueError("Cette fiche est déjà associée. Actualisez le suivi.") from None
                 return dict(message="Association locale enregistrée." if operation=="link" else "Association locale retirée.")
             row = local["remote"]
+            if operation=="create":
+                row=next((x for x in local["models"] if x["key"]==target),None)
+                ref=form.get("reference","").strip()
+                if (not row or not re.fullmatch(r"[a-zA-Z0-9]{1,32}",ref) or any(
+                        (x["offer"],x["action"])==(row["offer"],row["action"]) and x["ref"].casefold()==ref.casefold()
+                        for x in data["rows"])):
+                    raise ValueError("Vérifie le modèle et choisis une référence unique de 1 à 32 lettres ou chiffres.")
+                intent.update(reference=ref,start=local["start"],end=local["end"])
             if not row or operation not in local["operations"] or row["key"] != target:
                 raise ValueError("Relancez la vérification pour confirmer la fiche EDOF.")
             if form.get("confirmed") != "yes" or operation=="delete" and form.get("reference","").strip() != row["ref"]:
@@ -276,11 +341,7 @@ def register(app, services):
                 if (start.isoformat(),end.isoformat()) == (row["start"],row["end"]):
                     raise ValueError("Les dates sont déjà identiques.")
                 intent.update(start=start.isoformat(), end=end.isoformat())
-        ticket = secrets.token_hex(32)
-        with closing(connect(services)) as db, db:
-            db.execute("DELETE FROM edof_tickets WHERE expires<=?",(time.time(),))
-            db.execute("INSERT INTO edof_tickets VALUES(?,?,?)",(ticket_hash(ticket),time.time()+60,json.dumps(intent)))
-        result = exchange(ticket)
+        result = issue(services,intent,slot,expected)
         # Keep the association even when both EDOF dates move. The planning
         # record and the next observed catalogue dates remain independent.
         if operation == "update":
@@ -300,7 +361,7 @@ def register(app, services):
             if request.method == "POST":
                 response = jsonify(submit(request.form))
             else:
-                _, view, records = current()
+                _, view, records = current_view(services)
                 now = datetime.now()  # Same civil day as sessions_home.
                 formation, status = request.args.get("formation"), request.args.get("statut","en-cours")
                 shown = set()

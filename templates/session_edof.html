@@ -6,7 +6,13 @@
 {%- endmacro %}
 {% macro manage(r) -%}
   <div class="ed-actions" role="group" aria-label="Actions EDOF · {{ r.label }} du {{ r.start|datefr if r.start else 'planning' }}">
+    {% if r.excluded %}
+      <button type="button" class="ed-action" data-ed-manage="local:{{ r.slot }}">Réintégrer au contrôle</button>
+    {% else %}
     <button type="button" class="ed-action ed-check" data-ed-check data-ed-slot="{{ r.slot }}" title="Relire le catalogue EDOF et vérifier cette session" {% if view.busy or not view.online %}disabled{% endif %}>{{ 'En cours…' if view.busy else 'Vérifier' }}</button>
+    {% if r.models %}
+      <button type="button" class="ed-action ed-update" data-ed-manage="{{ r.slot }}" data-ed-direct="create" {% if 'create' not in r.operations %}disabled title="Vérifie d’abord le catalogue"{% endif %}>Créer sur EDOF</button>
+    {% endif %}
     {% if r.remote %}
       {% for op, label in [('update','Modifier'),('delete','Supprimer')] %}
         {% if op != 'update' or r.remote.state != 'archivee' %}
@@ -17,6 +23,8 @@
       {% endfor %}
     {% endif %}
     <button type="button" class="cn-ref ed-manage" data-ed-manage="{{ r.slot }}" {% if r.options %}data-ed-direct="link"{% endif %}>{{ 'Associer' if r.options else 'Détails' }}</button>
+    {% if not r.remote or r.gestion_only %}<button type="button" class="cn-ref ed-manage ed-skip" data-ed-manage="local:{{ r.slot }}">Exclure du contrôle</button>{% endif %}
+    {% endif %}
   </div>
 {%- endmacro %}
 {% macro edof_info(r) -%}
@@ -26,12 +34,14 @@
 
 {% set ok = rows|selectattr('tone','equalto','ok')|list|length %}
 {% set gaps = rows|selectattr('status','equalto','Écart de dates')|list|length %}
-{% set todo = rows|length-ok %}
+{% set excluded = rows|selectattr('excluded')|list|length %}
+{% set todo = rows|length-ok-excluded %}
 <template data-ed-head>
   {% if rows %}
     <button type="button" data-ed-filter="all" aria-controls="ed-detail" class="cn-filter cn-all"><strong>{{ rows|length }}</strong> parcours</button>
     {% if view.current %}<button type="button" data-ed-filter="ok" aria-controls="ed-detail" class="cn-filter cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</button>{% endif %}
     <button type="button" data-ed-filter="todo" aria-controls="ed-detail" class="cn-filter cn-warn"><strong>{{ todo }}</strong> à vérifier{% if gaps %} dont {{ gaps }} écart{{ 's' if gaps > 1 }} de dates{% endif %}</button>
+    {% if excluded %}<button type="button" data-ed-filter="excluded" aria-controls="ed-detail" class="ed-paused cn-excluded"><strong>{{ excluded }}</strong> hors contrôle</button>{% endif %}
     <button type="button" data-ed-filter="toggle" aria-expanded="false" aria-controls="ed-detail" class="cn-toggle">Voir le détail ↓</button>
   {% endif %}
 </template>
@@ -52,6 +62,11 @@
   {% if view.checked and not view.complete %}<span class="cn-diff">Relevé partiel</span>{% endif %}
   <a class="cn-ref" href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" target="_blank" rel="noopener noreferrer">Ouvrir Intégrale EDOF ↗</a>
 </div>
+<div class="ed-policy">
+  <span><strong>Tous les jours dès 7 h</strong> · {{ view.modes[view.policy] }}</span>
+  <span>Dernier passage automatique <strong>{{ stamp(view.daily_check.at) if view.daily_check else 'En attente' }}</strong>{% if view.daily_check and view.daily_check.code not in ('catalogue_ready','catalogue_confirmed') %} · {{ view.daily_check.message }}{% endif %}</span>
+  <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
+</div>
 <div class="cn-manual">
   <button type="button" class="primary" data-ed-check {% if view.busy or not view.online %}disabled{% endif %}>{{ 'Vérification en cours…' if view.busy else 'Vérifier sur EDOF' }}</button>
   <span role="status">
@@ -67,7 +82,7 @@
     {% else %}La vérification lit le catalogue sans modifier les sessions.{% endif %}
   </span>
   <button class="cn-ref ed-reload" type="button" data-ed-reload>Actualiser</button>
-  {% if view.history %}<button class="cn-ref ed-reload" type="button" data-ed-history aria-controls="ed-history" aria-expanded="false">Historique</button>{% endif %}
+  {% if view.history or view.changes %}<button class="cn-ref ed-reload" type="button" data-ed-history aria-controls="ed-history" aria-expanded="false">Historique</button>{% endif %}
 </div>
 {% if not rows %}<p class="ed-empty">Aucun parcours EDOF dans cette sélection. <a class="cn-ref" href="{{ url_for('sessions_home',statut='a-venir',_anchor='edof') }}">Voir les sessions à venir →</a></p>{% endif %}
 <div class="cn-body" id="ed-detail" hidden>
@@ -77,7 +92,7 @@
       <tr data-ed-tone="{{ r.tone }}" data-ed-course="{{ r.formation }}" {% if r.status=='Écart de dates' %}data-ed-gap{% endif %}>
         <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}{% if r.gestion_only %}<small>Diffusion locale · Gestion Stagiaires uniquement</small>{% endif %}</th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
-        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
+        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
         <td>{{ manage(r) }}</td>
       </tr>
     {% endfor %}</tbody>
@@ -96,9 +111,31 @@
   {% endif %}
   <h3>Dernières opérations du catalogue</h3>
   {% for h in view.history %}
-    <div class="ed-log"><time>{{ stamp(h.at) }}</time><strong>{{ actions.get(h.operation,'Vérification') }}{% if h.ref %} · {{ h.ref }}{% endif %}</strong><span>{{ h.message }}{% if h.start %} · {{ period(h.start,h.end) }}{% endif %}</span></div>
+    <div class="ed-log"><time>{{ stamp(h.at) }} · {{ 'Automatique' if h.automatic else 'Manuel' }}</time><strong>{{ actions.get(h.operation,'Vérification') }}{% if h.ref %} · {{ h.ref }}{% endif %}</strong><span>{{ h.message }}{% if h.start %} · {{ period(h.start,h.end) }}{% endif %}</span></div>
   {% endfor %}
+  {% if view.changes %}<h3>Réglages et exclusions</h3>
+    {% for change in view.changes %}
+      <div class="ed-log"><time>{{ stamp(change.at) }}</time><strong>{{ view.modes.get(change.action,'Exclusion' if change.action=='exclude' else 'Réintégration') }}</strong><span>{% if change.item %}{{ change.item.label }} · {{ period(change.item.start,change.item.end) }}{% endif %}</span></div>
+    {% endfor %}
+  {% endif %}
 </div>
+<template data-ed-modal="policy">
+  <form class="dialog-form">
+    <header><span class="eyebrow">Intégrale EDOF</span><h2 id="ed-dialog-title">Synchronisation quotidienne</h2>
+      <button type="button" data-ed-dismiss class="dismiss" aria-label="Fermer">×</button></header>
+    <input type="hidden" name="operation" value="policy">
+    <input type="hidden" name="previous" value="{{ view.policy }}">
+    <p>Chaque jour à partir de 7 h, heure de Paris, dès que la connexion de Gestion Stagiaires est disponible. Un relevé incomplet peut être relu après 15 minutes, puis une heure.</p>
+    <label>Traitement de toutes les formations à venir
+      <select name="policy" required>{% for key,label in view.modes.items() %}<option value="{{ key }}" {% if view.policy==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    </label>
+    <p>Les corrections reprennent les dates de cours du planning. Les créations reprennent le contact, l’adresse et la garantie de l’action identifiée sur EDOF. L’ouverture aux inscriptions et la suppression restent manuelles.</p>
+    <p class="ed-note">Aucune écriture automatique sur les sessions exclues, réservées à Gestion Stagiaires ou ambiguës. Le traitement peut commencer aujourd’hui si le relevé est complet et récent.</p>
+    <label class="ed-consent"><input name="confirmed" type="checkbox" required value="yes">J’autorise le traitement quotidien sélectionné sur EDOF.</label>
+    <p role="alert" class="cn-note" hidden></p>
+    <footer><button type="button" class="edit-secondary" data-ed-dismiss>Annuler</button><button type="submit" class="edit-primary">Enregistrer le réglage</button></footer>
+  </form>
+</template>
 {% for sid, group in rows|groupby('sid') %}
   <template data-ed-source="{{ sid }}">
     <section class="cn-card ed-card" aria-label="Intégrale EDOF">
@@ -114,6 +151,22 @@
 {% endfor %}
 
 {% for r in rows %}
+  <template data-ed-modal="local:{{ r.slot }}">
+    <form class="dialog-form">
+      <header><span class="eyebrow">Intégrale EDOF · Planning local</span>
+        <h2 id="ed-dialog-title">{{ 'Réintégrer au contrôle' if r.excluded else 'Exclure du contrôle' }}</h2>
+        <button type="button" data-ed-dismiss class="dismiss" aria-label="Fermer">×</button></header>
+      <input type="hidden" name="operation" value="{{ 'include' if r.excluded else 'exclude' }}">
+      <input type="hidden" name="slot" value="{{ r.slot }}">
+      <input type="hidden" name="revision" value="{{ r.revision }}">
+      <div class="ed-id"><strong>{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</strong>{{ period(r.start,r.end) }}</div>
+      <p>{% if r.excluded %}Le parcours reviendra dans les contrôles et, s’il est éligible, dans le traitement quotidien.{% else %}Ce parcours ne figurera plus parmi les écarts et ne sera plus traité automatiquement. Tu pourras le réintégrer à tout moment.{% endif %}</p>
+      <p class="ed-note">Aucune fiche EDOF ni aucune date du planning ne sera modifiée par ce réglage.</p>
+      <label class="ed-consent"><input type="checkbox" name="confirmed" required value="yes">Je confirme {{ 'la réintégration' if r.excluded else 'l’exclusion' }} de ce parcours.</label>
+      <p role="alert" class="cn-note" hidden></p>
+      <footer><button type="button" class="edit-secondary" data-ed-dismiss>Annuler</button><button type="submit" class="edit-primary">{{ 'Réintégrer' if r.excluded else 'Confirmer l’exclusion' }}</button></footer>
+    </form>
+  </template>
   <template data-ed-modal="{{ r.slot }}">
     {% set remote = r.remote %}
     <div class="dialog-form">
@@ -135,15 +188,26 @@
           {% for op in r.operations %}
             <button type="button" class="edit-secondary {{ 'ed-danger' if op=='delete' }}" data-ed-choose="{{ op }}">{{ actions[op] }}</button>
           {% endfor %}
+          <button type="button" class="cn-ref" data-ed-manage="local:{{ r.slot }}">Exclure du contrôle</button>
         </div>
         {% for op in r.operations %}
           <form data-ed-confirm="{{ op }}" hidden>
             <input type="hidden" name="operation" value="{{ op }}">
             <input type="hidden" name="slot" value="{{ r.slot }}">
             <input type="hidden" name="revision" value="{{ r.revision }}">
-            <input type="hidden" name="key" value="{{ remote.key }}">
+            {% if op != 'create' %}<input type="hidden" name="key" value="{{ remote.key }}">{% endif %}
             <h3>{{ actions[op] }}</h3>
-            {% if op == 'update' %}
+            {% if op == 'create' %}
+              <label>Session modèle du même centre et du même parcours
+                <select name="key" required>
+                  {% if r.models|length > 1 %}<option value="">Choisir l’action EDOF</option>{% endif %}
+                  {% for model in r.models %}<option value="{{ model.key }}">{{ model.ref }} · {{ cities.get(model.city) }} · {{ model.offer }} / {{ model.action }}</option>{% endfor %}
+                </select>
+              </label>
+              <label>Nouvelle référence EDOF<input type="text" name="reference" value="{{ r.proposed }}" required pattern="[A-Za-z0-9]{1,32}" maxlength="32"></label>
+              <p>Du <strong>{{ r.start|datefr }}</strong> au <strong>{{ r.end|datefr }}</strong>. La nouvelle fiche reprend le contact, l’adresse et la garantie de la session modèle. L’ouverture aux inscriptions se fait séparément.</p>
+              {% if r.gestion_only %}<p class="ed-danger-text">Ce parcours est réservé à Gestion Stagiaires dans ton planning. Cette création manuelle l’ajoute à EDOF.</p>{% endif %}
+            {% elif op == 'update' %}
               <div class="ed-dates">
                 <label>Début sur EDOF<input type="date" name="start" value="{{ r.start }}" required></label>
                 <label>Fin sur EDOF<input type="date" name="end" value="{{ r.exam if r.exam and remote.end == r.exam else r.end }}" required></label>
@@ -153,7 +217,7 @@
                 <button class="cn-ref" type="button" data-ed-end="{{ r.exam }}">Examen · {{ r.exam|datefr }}</button>
               </div>{% endif %}
             {% elif op == 'delete' %}
-              <p class="ed-danger-text">La suppression concerne uniquement la fiche du catalogue EDOF. Cette opération peut être définitive.</p>
+              <p class="ed-danger-text">La suppression concerne uniquement la fiche du catalogue EDOF. Cette opération peut être définitive. Dès la transmission, le parcours sera exclu du contrôle pour éviter de le recréer automatiquement.</p>
               <label>Recopie la référence « {{ remote.ref }} » pour supprimer cette fiche<input name="reference" type="text" required autocomplete="off"></label>
             {% elif op == 'open' %}
               <p>Cette action peut aussi activer l’offre et l’action de formation et les rendre visibles sur Mon Compte Formation.</p>
@@ -161,7 +225,7 @@
               <p>Les nouvelles inscriptions seront fermées sur cette session. La fiche restera dans le catalogue.</p>
             {% endif %}
             <p class="ed-note">Le planning local et les dossiers CPF des stagiaires restent inchangés.</p>
-            <label class="ed-consent"><input type="checkbox" name="confirmed" value="yes" required>Je confirme cette opération sur la session {{ remote.ref }}.</label>
+            <label class="ed-consent"><input type="checkbox" name="confirmed" value="yes" required>{% if op=='create' %}Je confirme la création de cette session sur EDOF.{% else %}Je confirme cette opération sur la session {{ remote.ref }}.{% endif %}</label>
             <footer>
               <button type="button" class="edit-secondary" data-ed-back>Annuler</button>
               <button type="submit" class="edit-primary {{ 'ed-delete' if op=='delete' }}">{{ 'Supprimer sur EDOF' if op=='delete' else 'Confirmer sur EDOF' }}</button>

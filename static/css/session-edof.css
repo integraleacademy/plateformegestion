@@ -9,6 +9,15 @@
 .ed-card { background:#f3f9f8; border-color:#d6e8e4; overflow-wrap:anywhere }
 .ed-card > div:first-child strong { color:#125f57 }
 .ed-panel .cn-filter, .ed-panel .cn-toggle { font-family:inherit }
+.ed-policy { display:flex; flex-wrap:wrap; align-items:center; gap:5px 24px; margin:0 18px 12px; padding:9px 13px; border:1px solid #d6e8e4; border-radius:9px; background:#f3f9f8; color:#334e4d; font-size:.91rem }
+.ed-policy strong { color:#134c4b }
+.ed-policy .ed-manage { margin-left:auto }
+.ed-panel .cn-excluded, .ed-card .cn-excluded { background:#eef1f4; color:#485662 }
+.ed-panel .ed-paused { display:inline-flex; gap:6px; align-items:center; font:inherit; font-size:.9rem; font-weight:650; border:1px solid transparent; padding:8px 11px; border-radius:9px }
+.ed-panel .ed-paused:is(:hover,[aria-current]) { border-color:currentColor }
+.ed-actions .ed-skip { color:#505d68 }
+#ed-dialog select { width:100%; min-width:0; max-width:100%; font:inherit; padding:10px; white-space:normal; color:inherit; background:white; border:1px solid #bdcecc; border-radius:8px }
+#ed-dialog .dialog-form label, #ed-dialog .dialog-form > * { min-width:0 }
 .ed-families { display:flex; flex-wrap:wrap; gap:7px; padding:0 18px 13px }
 .ed-families button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid #d5e4e3; color:#184c4a; background:white; border-radius:8px; padding:7px 12px; min-height:36px; font:inherit; font-size:.89rem; font-weight:650 }
 .ed-families button strong { font-variant-numeric:tabular-nums }
@@ -56,6 +65,8 @@
 #ed-dialog .cn-note { margin:16px 0 0 }
 #ed-dialog button:disabled { opacity:.64; cursor:wait }
 @media (max-width:810px) {
+  .ed-policy { display:grid; margin:0 12px 12px; gap:7px }
+  .ed-policy .ed-manage { margin:0 }
   .ed-actions button { min-height:40px }
   .ed-families { padding:0 12px 12px }
   .ed-families button { flex:auto; padding:6px 9px; gap:5px }

@@ -242,3 +242,108 @@ def test_family_summary_keeps_local_distribution_separate_from_edof(site):
     html=client.get("/sessions/edof?statut=a-venir").json["html"]
     assert "pour actualiser les résultats" in html and 'data-ed-confirm="delete"' not in html
     assert not issued
+
+
+def _run_daily(site):
+    client,data,records,issued=site
+    now=edof.datetime.now(edof.PARIS).replace(hour=10)
+    edof.edof_daily.scan(host,edof,now)
+
+
+def _paris(site):
+    client,data,records,issued=site
+    common=dict(formation="DIRIGEANT",dirigeant_location="PARIS",catalogue_standard_start="")
+    records[:]=[local("desp1",**common),local("desp2",**common,date_debut="2099-09-06",
+                                           date_fin="2099-10-21",date_exam="2099-10-22")]
+    data["rows"]=[remote(course="DIRIGEANT initial",offer="DESP",action="PARIS",
+                         city="paris",start="2099-01-03")]
+    data.update(create_supported=True,daily_check=deepcopy(data["history"][0]))
+    return dict(csrf="valid",operation="policy",previous="check",policy="sync",confirmed="yes")
+
+
+def _claim(ticket):
+    return host.app.test_client().post(edof.CLAIM,json={"ticket":ticket},headers={"Authorization":"Bearer test-bridge"})
+
+
+def test_confirmed_policy_and_single_daily_creation(site):
+    client,data,records,issued=site
+    form=_paris(site)
+    _run_daily(site)
+    assert not issued
+    assert client.post("/sessions/edof",data={**form,"confirmed":""}).status_code==409
+    assert client.post("/sessions/edof",data=form).status_code==200
+    assert client.post("/sessions/edof",data=form).status_code==409
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert 'data-ed-manage="desp2.base" data-ed-direct="create"' in html
+    assert "DESPINITIALPARIS20990906" in html
+    _run_daily(site)
+    _run_daily(site)
+    assert len(issued)==1
+    assert _claim(issued[0]).json==dict(operation="create",key="a"*32,sid="desp2",version="v1",
+         reference="DESPINITIALPARIS20990906",start="2099-09-06",end="2099-10-21",automatic=True)
+    assert _claim(issued[0]).status_code==403
+
+
+@pytest.mark.parametrize("reason",["internal","manual","ambiguous","partial","other","old","unmatched","unknown","pending"])
+def test_daily_does_not_create_if_not_certain(site,reason):
+    client,data,records,issued=site
+    form=_paris(site)
+    if reason=="internal": records[1]["catalogue_gestion_only"]=True
+    if reason=="manual": form["policy"]="dates"
+    if reason=="ambiguous": data["rows"].append({**data["rows"][0],"key":"b"*32,"action":"OTHER"})
+    if reason=="partial": data["complete"]=False
+    if reason=="other": data["rows"][0]["city"]="puget"
+    if reason=="old": data["checked"]-=1805
+    if reason=="unmatched": records.pop(0)
+    if reason=="unknown": data["rows"][0]["city"]=""
+    if reason=="pending": data["history"][0]["code"]="catalogue_uncertain"
+    assert client.post("/sessions/edof",data=form).status_code==200
+    _run_daily(site)
+    assert not issued
+
+
+def test_exclude_reinstate_and_manual_create(site):
+    client,data,records,issued=site
+    form=_paris(site)
+    row=edof.current_view(host)[1]["items_by_slot"]["desp2.base"]
+    common=dict(slot=row["slot"],revision=row["revision"],csrf="valid",confirmed="yes")
+    create=dict(**common,operation="create",key="a"*32,reference="DESPSEPT")
+    assert client.post("/sessions/edof",data=dict(**common,operation="exclude")).status_code==200
+    assert client.post("/sessions/edof",data=form).status_code==200
+    assert client.post("/sessions/edof",data=create).status_code==409
+    assert "hors contrôle" in client.get("/sessions/edof?statut=a-venir").json["html"]
+    _run_daily(site)
+    assert not issued
+    assert client.post("/sessions/edof",data=dict(**common,operation="include")).status_code==200
+    assert client.post("/sessions/edof",data={**create,"reference":"S27A"}).status_code==409
+    assert client.post("/sessions/edof",data=create).status_code==200
+    assert len(issued)==1 and _claim(issued[0]).json["reference"]=="DESPSEPT"
+
+
+def test_planning_revision_and_schedule_alias_only(site):
+    client,data,records,issued=site
+    form=_paris(site)
+    records[:]=[local("apr",formation="A3P",date_debut="2099-06-07",date_fin="2099-08-10",
+                      date_exam="2099-08-11",catalogue_standard_start="")]
+    data["rows"]=[remote(course="A3P",city="puget",start="2099-06-08",end="2099-08-04")]
+    assert client.post("/sessions/edof",data=form).status_code==200
+    _run_daily(site)
+    assert not issued
+    records[0]["catalogue_aliases"]=[dict(slug="a3p-apr",centre="puget",start="2099-06-08",end="2099-08-04")]
+    _run_daily(site)
+    assert len(issued)==1
+    intent=_claim(issued[0]).json
+    assert intent["operation"]=="update" and intent["automatic"]
+    assert (intent["start"],intent["end"])==("2099-06-07","2099-08-10")
+    _run_daily(site)
+    assert len(issued)==1
+
+
+def test_admin_revocation_prevents_planned_creation(site):
+    client,data,records,issued=site
+    form=_paris(site)
+    assert client.post("/sessions/edof",data=form).status_code==200
+    _run_daily(site)
+    assert len(issued)==1
+    assert client.post("/sessions/edof",data={**form,"previous":"sync","policy":"check"}).status_code==200
+    assert _claim(issued[0]).status_code==409

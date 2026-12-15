@@ -1,0 +1,191 @@
+"""Daily catalogue corrections. Only a scoped admin setting can authorise writes."""
+from collections import Counter
+from contextlib import closing
+from datetime import datetime
+import fcntl
+import hashlib
+import logging
+import os
+from pathlib import Path
+import threading
+import time
+from zoneinfo import ZoneInfo
+
+PARIS = ZoneInfo("Europe/Paris")
+MODES = {"check":"Vérifier uniquement", "dates":"Vérifier et corriger les dates",
+         "sync":"Vérifier, corriger les dates et créer les sessions manquantes"}
+CODES = {"APS":"APS","A3P":"A3P","DIRIGEANT initial":"DESPINITIAL","SSIAP 1 + SST":"SSIAP1SST",
+         "SSIAP 1":"SSIAP1","SSIAP 2":"SSIAP2","SSIAP 3":"SSIAP3"}
+LOG = logging.getLogger(__name__)
+
+
+def install(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_exclusions (
+        slot TEXT PRIMARY KEY, changed REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_mode (
+        id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL, changed REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_auto_requests (
+        fingerprint TEXT PRIMARY KEY, slot TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
+        started REAL NOT NULL, UNIQUE(slot,day))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_local_log (
+        slot TEXT NOT NULL, action TEXT NOT NULL, at REAL NOT NULL)""")
+
+
+def mode(db):
+    item=db.execute("SELECT mode FROM edof_mode WHERE id=1").fetchone()
+    return item[0] if item and item[0] in MODES else "check"
+
+
+def set_mode(db,choice,previous):
+    if choice not in MODES or previous!=mode(db):
+        raise ValueError("Le réglage a changé. Actualise le suivi.")
+    db.execute("INSERT OR REPLACE INTO edof_mode VALUES(1,?,?)",(choice,time.time()))
+    db.execute("INSERT INTO edof_local_log VALUES('',?,?)",(choice,time.time()))
+
+
+def set_excluded(db,slot,exclude):
+    if exclude:
+        db.execute("INSERT OR REPLACE INTO edof_exclusions VALUES(?,?)",(slot,time.time()))
+    else:
+        db.execute("DELETE FROM edof_exclusions WHERE slot=?",(slot,))
+    db.execute("INSERT INTO edof_local_log VALUES(?,?,?)",(slot,"exclude" if exclude else "include",time.time()))
+
+
+def reference(local):
+    return CODES[local["course"]]+local["city"].upper()+local["start"].replace("-","")
+
+
+def models(local, catalogue, today):
+    """Offer one model per action. Prefer a recent upcoming session.
+    Never copy another centre, level or course variant, even after a manual link.
+    """
+    eligible=[r for r in catalogue if local["city"] and r["city"]==local["city"]
+              and r["course"]==local["course"] and r["start"] and r["end"]
+              and r["state"] not in ("archivee","brouillon") and r["offer"] and r["action"]]
+    groups={}
+    for row in sorted(eligible,key=lambda r:(r["start"]>=today, r["start"]<local["start"],r["start"],r["ref"])):
+        groups[(row["offer"],row["action"])]=row
+    return list(groups.values())
+
+
+def decorate(view, data, excluded, policy, now):
+    today=datetime.fromtimestamp(now,PARIS).date().isoformat()
+    catalogue=data["rows"]
+    locals_=list(view["items_by_slot"].values())
+    starts=Counter((r["course"],r["city"],r["start"]) for r in locals_)
+    keys=Counter(r["key"] for r in catalogue)
+    view.update(policy=policy, modes=MODES, daily_check=data.get("daily_check"),
+                create_supported=bool(data.get("create_supported")))
+    for r in locals_:
+        r.update(excluded=r["slot"] in excluded, models=[], proposed="", automatic="")
+        if r["excluded"]:
+            r.update(tone="excluded",status="Exclue du contrôle",operations=[],options=[])
+            continue
+        if not (r["city"] and r["start"]>today and r["end"]>r["start"]):
+            continue
+        if starts[r["course"],r["city"],r["start"]]!=1:
+            continue
+        remote=r["remote"]
+        siblings=[x for x in catalogue if x["course"]==r["course"] and x["city"] in ("",r["city"])]
+        collision=any((not remote or x["key"]!=remote["key"])
+                      and (x["start"]==r["start"] or x["end"] in (r["end"],r.get("exam")))
+                      for x in siblings if x["start"] and x["end"])
+        if collision:
+            continue
+        if (not remote and not r["linked"] and r["tone"]=="bad" and view["complete"]
+                and view.get("create_supported")):
+            templates=models(r,catalogue,today)
+            r["models"]=[x for x in templates if keys[x["key"]]==1]
+            r["proposed"]=reference(r)
+            if r["models"] and view["online"] and view["fresh"] and not view["busy"]:
+                r["operations"]=["create"]
+        if (policy not in ("sync","dates") or not view["complete"] or not view["fresh"]
+                or r["gestion_only"] or not view["online"] or view["busy"]):
+            continue
+        if (remote and r["status"]=="Écart de dates" and "update" in r["operations"] and
+                remote["city"]==r["city"] and remote["start"]>today and
+                remote["state"] not in ("archivee","brouillon") and (r["linked"] or r["previous"])):
+            r["automatic"]="update"
+        if (policy=="sync" and "create" in r["operations"] and len(r["models"])==1
+                and r["models"][0]["start"]>=today and not any(x["city"]=="" for x in siblings)
+                and len({(x["offer"],x["action"]) for x in siblings})==1
+                and not any(x["ref"].casefold()==r["proposed"].casefold() for x in siblings)
+                and not any(x["start"]>=today for x in r["options"])):
+            r["automatic"]="create"
+
+
+def automatic_intent(row,version):
+    op=row["automatic"]
+    if op not in ("update","create") or row["excluded"] or row["gestion_only"]:
+        return None
+    target=row["models"][0] if op=="create" else row["remote"]
+    intent=dict(operation=op,automatic=True,key=target["key"],sid=row["sid"],version=version,
+                start=row["start"],end=row["end"])
+    if op=="create":
+        intent["reference"]=row["proposed"]
+    return intent
+
+
+def scan(services,api,now):
+    """One operation at a time, followed by EDOF's independent read-back.
+    A persisted reservation is consumed even if the network reply is lost.
+    """
+    now=now.astimezone(PARIS)
+    if not 7<=now.hour<19:
+        return
+    today=now.date().isoformat()
+    with closing(api.connect(services)) as db:
+        policy=mode(db)
+    if policy=="check":
+        return
+    data,view,_=api.current_view(services)
+    automatic=view.get("daily_check") or {}
+    if (view["policy"]!=policy or view["busy"] or not view["fresh"] or not view["complete"] or not view["online"]
+            or not automatic.get("at") or datetime.fromtimestamp(automatic["at"],PARIS).date()!=now.date()
+            or datetime.fromtimestamp(view["checked"],PARIS).date()!=now.date()
+            or view["last"].get("code") not in ("catalogue_ready","catalogue_confirmed")):
+        return
+    rows=sorted(view["items_by_slot"].values(),key=lambda r:(r["automatic"]!="update", r["start"],r["slot"]))
+    for row in rows:
+        intent=automatic_intent(row,data["version"])
+        if not intent:
+            continue
+        fingerprint=hashlib.sha256(repr((row["slot"],intent["operation"],intent["key"],
+                   intent["start"],intent["end"],intent.get("reference"))).encode()).hexdigest()
+        with closing(api.connect(services)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if mode(db)!=policy or db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?",(row["slot"],)).fetchone():
+                return
+            if not db.execute("INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)",
+                              (fingerprint,row["slot"],today,intent["operation"],time.time())).rowcount:
+                continue
+        api.issue(services,intent,row["slot"],row["revision"])
+        LOG.info("EDOF_AUTO queued operation=%s",intent["operation"])
+        return
+
+
+def start(app,services,api):
+    if not services.IS_RENDER or app.extensions.get("edof_daily_pid")==os.getpid():
+        return
+    app.extensions["edof_daily_pid"]=os.getpid()
+
+    def loop():
+        while True:
+            try:
+                with (Path(services.DATA_DIR)/"edof_daily.lock").open("a") as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    now=time.time()
+                    lock.seek(0)
+                    if float(lock.read().strip() or 0) <= now-25:
+                        lock.seek(0)
+                        lock.truncate()
+                        lock.write(str(now))
+                        lock.flush()
+                        with app.app_context():
+                            scan(services,api,datetime.now(PARIS))
+            except BlockingIOError:
+                pass
+            except Exception as exc:
+                LOG.warning("EDOF_AUTO unavailable type=%s",type(exc).__name__)
+            time.sleep(30)
+    threading.Thread(target=loop,name="edof-planning",daemon=True).start()

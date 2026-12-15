@@ -39,18 +39,22 @@
     const rows = Array.from(detail.querySelectorAll('[data-ed-tone]'));
     const selected = rows.filter(r => family === 'all' || r.dataset.edCourse === family);
     const ok = selected.filter(r => r.dataset.edTone === 'ok').length;
+    const excluded = selected.filter(r => r.dataset.edTone === 'excluded').length;
+    if (filter === 'excluded' && !excluded) filter = 'all';
     const gaps = selected.filter(r => r.hasAttribute('data-ed-gap')).length;
     const labels = {
       all:[selected.length,' parcours'],
       ok:[ok,ok === 1 ? ' conforme' : ' conformes'],
-      todo:[selected.length-ok, ' à vérifier' + (gaps ? ` dont ${gaps} écart${gaps > 1 ? 's' : ''} de dates` : '')]
+      excluded:[excluded,' hors contrôle'],
+      todo:[selected.length-ok-excluded, ' à vérifier' + (gaps ? ` dont ${gaps} écart${gaps > 1 ? 's' : ''} de dates` : '')]
     };
     const toggle = head.querySelector('[data-ed-filter="toggle"]');
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
-      for (const button of head.querySelectorAll('.cn-filter')) {
+      for (const button of head.querySelectorAll('.cn-filter,.ed-paused')) {
         const [count, text] = labels[button.dataset.edFilter];
+        button.hidden = button.dataset.edFilter === 'excluded' && !count;
         const number = document.createElement('strong');
         number.textContent = count;
         button.replaceChildren(number,text);
@@ -59,8 +63,10 @@
       }
     }
     for (const row of rows) {
+      const tone = row.dataset.edTone;
+      const bucket = ['ok','excluded'].includes(tone) ? tone : 'todo';
       row.hidden = (family !== 'all' && row.dataset.edCourse !== family) ||
-        (filter !== 'all' && (filter === 'ok') !== (row.dataset.edTone === 'ok'));
+        (filter !== 'all' && filter !== bucket);
     }
     detail.querySelector('[data-ed-empty]').hidden = !!detail.querySelector('[data-ed-tone]:not([hidden])');
     body.querySelector('#ed-history').hidden = !history;
@@ -116,7 +122,11 @@
   }
 
   async function send(fields, submit) {
-    if (sending || loading) return;
+    if (sending) return;
+    if (loading) {
+      notice('Actualisation en cours. Réessaie dans un instant.');
+      return;
+    }
     sending = true;
     clearTimeout(timer);
     fields.set('csrf',panel.dataset.csrf);
@@ -131,7 +141,7 @@
     } catch (error) {
       notice(error.message || 'La demande reste à vérifier dans l’historique.');
       scheduleRead(30000);
-      if (['delete','update','open','close'].includes(fields.get('operation'))) {
+      if (['create','delete','update','open','close'].includes(fields.get('operation'))) {
         submit.textContent = 'Vérifier avant un nouvel envoi';
         if (dialog.open) dialog.querySelector('.ed-recheck')?.removeAttribute('hidden');
         return;
@@ -145,6 +155,7 @@
     }
     if (result) {
       await refresh();
+      if (['policy','exclude','include'].includes(fields.get('operation')) && feedback.hidden) notice(result.message);
       if (['link','unlink'].includes(fields.get('operation'))) {
         const template = templates.get(fields.get('slot'));
         if (template) {

@@ -40,6 +40,8 @@
   <span role="status">
     {% if view.busy %}{{ view.last.message }}
     {% elif not view.online %}Contrôle automatique à la connexion du jour. Hors veille, ouvre Intégrale EDOF pour activer la connexion.
+    {% elif view.current and view.last.code == 'catalogue_partial' and view.undated %}
+      Relevé partiel · {{ view.dated_count }} fiche{{ 's' if view.dated_count != 1 }} datée{{ 's' if view.dated_count != 1 }} et {{ view.undated|length }} référence{{ 's' if view.undated|length > 1 }} sans dates exploitables, toutes périodes confondues. Voir l’historique.
     {% elif view.last.code and view.last.code not in ('catalogue_ready','catalogue_confirmed') %}{{ view.last.message }}
     {% elif not view.fresh %}Relance le contrôle avant de modifier une fiche.
     {% elif view.last.code == 'catalogue_confirmed' %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} · {{ view.last.message }}
@@ -62,9 +64,17 @@
     {% endfor %}</tbody>
   </table>
   <p class="ed-empty" data-ed-empty hidden>Aucun parcours pour ce filtre.</p>
+  {% if view.current and not view.complete %}<p class="cn-legend"><strong>Relevé partiel.</strong> « À vérifier » signifie qu’aucune correspondance certaine n’a été trouvée. La session peut néanmoins figurer sur EDOF.</p>{% endif %}
   <p class="cn-legend">Le contrôle distingue le SSIAP 1 avec et sans SST. La fin de formation ou la date d’examen peut servir de fin de session sur EDOF.</p>
 </div>
 <div class="cn-body" id="ed-history" hidden>
+  {% if view.current and view.undated %}
+    <h3>Références sans dates exploitables</h3>
+    <p class="cn-legend">Ces références du dernier relevé ne peuvent pas être rapprochées du planning. Aucune opération n’est proposée sur ces lignes.</p>
+    {% for item in view.undated %}
+      <div class="ed-log"><strong>{{ 'DESP' if item.course=='DIRIGEANT initial' else item.course }}</strong><span>{{ cities.get(item.city,'Centre non précisé') }}</span><span>{{ item.ref }} · Offre {{ item.offer }} · Action {{ item.action }}</span></div>
+    {% endfor %}
+  {% endif %}
   <h3>Dernières opérations du catalogue</h3>
   {% for h in view.history %}
     <div class="ed-log"><time>{{ stamp(h.at) }}</time><strong>{{ actions.get(h.operation,'Vérification') }}{% if h.ref %} · {{ h.ref }}{% endif %}</strong><span>{{ h.message }}{% if h.start %} · {{ period(h.start,h.end) }}{% endif %}</span></div>

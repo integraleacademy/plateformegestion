@@ -193,7 +193,9 @@ def compare(planning, data, links, now):
         output[slot] = dict(**local, tone=tone, status=label, remote=remote, linked=linked,
                             options=options if not remote and not linked and current and not busy else [],
                             revision=revision(local,data["version"]), operations=operations)
+    undated = [row for row in data["rows"] if not (row["start"] and row["end"])]
     return dict(items_by_slot=output, busy=busy, fresh=fresh, current=current, online=data["online"],
+                undated=undated, dated_count=len(data["rows"])-len(undated),
                 history=data["history"], last=last, complete=data.get("complete"), checked=checked)
 
 

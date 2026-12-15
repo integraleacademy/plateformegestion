@@ -177,3 +177,18 @@ def test_freshness_and_manual_link(site):
     assert "Écart de dates" in page and "Retirer le lien" in page
     assert client.post("/sessions/edof",data=payload(data,"unlink")).status_code==200
     assert issued==[]
+
+
+def test_partial_summary_excludes_undated_references_from_actions(site):
+    client, data, _, issued = site
+    data["complete"] = False
+    data["history"][0]["code"] = "catalogue_partial"
+    data["rows"].append(remote("d", ref="COURSE<2099>", start="", end=""))
+    html = client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "2 fiches datées et 1 référence sans dates exploitables" in html
+    assert "La session peut néanmoins figurer sur EDOF" in html
+    assert html.count("COURSE&lt;2099&gt;")==1 and "COURSE<2099>" not in html
+    assert not any(row["key"]=="d"*32 for item in result(data).values() for row in item["options"])
+    data["history"][0]["code"] = "catalogue_unavailable"
+    html = client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "sans dates exploitables" not in html and "COURSE" not in html and not issued

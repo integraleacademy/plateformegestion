@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import timedelta
 from html import unescape
 import re
 import time
@@ -399,3 +400,29 @@ def test_whole_batch_sequential_creations_with_fresh_model_each_time(site):
     _run_daily(site)
     assert len(issued)==3
     assert len([r for r in result(data,records).values() if r["tone"]=="ok"])==4
+
+
+@pytest.mark.parametrize("outcome,released",[("catalogue_blocked",True),("catalogue_stale",True),
+    ("catalogue_uncertain",False),("catalogue_confirmed",False),("running",False)])
+def test_reservations_release_only_proven_unsent_on_a_later_day(site,outcome,released):
+    client,data,records,issued=site
+    form=_paris(site)
+    assert client.post("/sessions/edof",data=form).status_code==200
+    _run_daily(site)
+    assert len(issued)==1
+    intent=_claim(issued[0]).json
+    assert intent["operation"]=="create"
+    data["history"].insert(0,dict(code=outcome,operation="create",automatic=True,
+          at=time.time(),sid=intent["sid"],ref=intent["reference"],start=intent["start"],end=intent["end"]))
+    _run_daily(site)
+    with edof.connect(host) as db:
+        recorded=db.execute("SELECT fingerprint FROM edof_auto_requests").fetchone()[0]
+        assert recorded.startswith("unsent:")==released
+    data["history"].insert(0,dict(code="catalogue_ready",operation="check",automatic=True,at=time.time()))
+    _run_daily(site)
+    assert len(issued)==1
+    tomorrow=edof.datetime.now(edof.PARIS).replace(hour=10)+timedelta(days=1)
+    data["daily_check"]["at"]=data["checked"]=tomorrow.timestamp()
+    data["rows"][0]["key"]="b"*32
+    edof.edof_daily.scan(host,edof,tomorrow)
+    assert len(issued)==1+released

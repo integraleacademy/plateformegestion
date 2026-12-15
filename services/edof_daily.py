@@ -116,6 +116,13 @@ def decorate(view, data, excluded, policy, now):
                 and not any(x["ref"].casefold()==r["proposed"].casefold() for x in siblings)
                 and not any(x["start"]>=today for x in r["options"])):
             r["automatic"]="create"
+    auto=view["latest_auto"] or {}
+    view["resolved_auto"]=bool(view["current"] and view["complete"] and not view["previous_read"] and
+        view["checked"]>auto.get("at",0) and auto.get("operation") in ("create","update") and
+        auto.get("code")!="catalogue_confirmed" and any(
+          r["sid"]==auto.get("sid") and r["remote"] and r["remote"]["ref"]==auto.get("ref") and
+          r["remote"]["start"]==auto.get("start") and r["remote"]["end"]==auto.get("end") and
+          r["tone"]=="ok" for r in locals_))
 
 
 def automatic_intent(row,version):
@@ -128,6 +135,43 @@ def automatic_intent(row,version):
     if op=="create":
         intent["reference"]=row["proposed"]
     return intent
+
+
+def reservation(row,intent,model=None):
+    # A different template tomorrow must not turn a lost creation receipt
+    # into a second request for the same dates.
+    target=model or intent.get("reference") or intent["key"]
+    return hashlib.sha256(repr((row["slot"],intent["operation"],target,
+                 intent["start"],intent["end"],intent.get("reference"))).encode()).hexdigest()
+
+
+def record_unsent(db,view):
+    """Release only requests explicitly stopped BEFORE submission on EDOF.
+
+    Keep the unique reservation for the whole Paris day. A later day still
+    requires a new complete catalogue, the unchanged slot and a certain match.
+    Missing, interrupted, successful and uncertain replies remain reserved.
+    """
+    for event in view["history"]:
+        if (not event.get("automatic") or event.get("operation") not in ("update","create")
+                or event.get("code") not in ("catalogue_stale","catalogue_blocked","catalogue_offline")
+                or not event.get("ref") or not event.get("sid") or not event.get("at")):
+            continue
+        matching=[r for r in view["items_by_slot"].values()
+                  if (r["sid"],r["start"],r["end"])==(event["sid"],event.get("start"),event.get("end"))]
+        if len(matching)!=1:
+            continue
+        row=matching[0]
+        if not (row["city"] and row["start"] and row["course"] in CODES):
+            continue
+        expected=(row.get("remote") or {}).get("ref") if event["operation"]=="update" else reference(row)
+        if expected!=event["ref"]:
+            continue
+        day=datetime.fromtimestamp(event["at"],PARIS).date().isoformat()
+        db.execute("""UPDATE edof_auto_requests SET fingerprint='unsent:' || day || ':' || fingerprint
+                   WHERE slot=? AND day=? AND kind=? AND started<=? AND started>=?
+                     AND fingerprint NOT LIKE 'unsent:%'""",
+                   (row["slot"],day,event["operation"],event["at"],event["at"]-600))
 
 
 def scan(services,api,now):
@@ -143,6 +187,9 @@ def scan(services,api,now):
     if policy=="check":
         return
     data,view,_=api.current_view(services)
+    if not view["busy"]:
+        with closing(api.connect(services)) as db,db:
+            record_unsent(db,view)
     automatic=view.get("daily_check") or {}
     if (view["policy"]!=policy or view["busy"] or not view["fresh"] or not view["complete"] or not view["online"]
             or not automatic.get("at") or datetime.fromtimestamp(automatic["at"],PARIS).date()!=now.date()
@@ -154,12 +201,15 @@ def scan(services,api,now):
         intent=automatic_intent(row,data["version"])
         if not intent:
             continue
-        fingerprint=hashlib.sha256(repr((row["slot"],intent["operation"],intent["key"],
-                   intent["start"],intent["end"],intent.get("reference"))).encode()).hexdigest()
+        fingerprint=reservation(row,intent)
         with closing(api.connect(services)) as db,db:
             db.execute("BEGIN IMMEDIATE")
             if mode(db)!=policy or db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?",(row["slot"],)).fetchone():
                 return
+            if intent["operation"]=="create" and db.execute(
+                    "SELECT 1 FROM edof_auto_requests WHERE fingerprint=?",
+                    (reservation(row,intent,intent["key"]),)).fetchone():
+                continue
             if not db.execute("INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)",
                               (fingerprint,row["slot"],today,intent["operation"],time.time())).rowcount:
                 continue

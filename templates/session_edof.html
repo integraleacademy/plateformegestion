@@ -3,6 +3,7 @@
 {%- endmacro %}
 {% macro badge(r) -%}
   <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
+  {% if r.pending %}<small>Traitement en cours sur EDOF</small>{% endif %}
 {%- endmacro %}
 {% macro manage(r) -%}
   <div class="ed-actions" role="group" aria-label="Actions EDOF · {{ r.label }} du {{ r.start|datefr if r.start else 'planning' }}">
@@ -64,13 +65,14 @@
 </div>
 <div class="ed-policy">
   <span><strong>Tous les jours dès 7 h</strong> · {{ view.modes[view.policy] }}</span>
-  <span>Dernier passage automatique <strong>{{ stamp(view.daily_check.at) if view.daily_check else 'En attente' }}</strong>{% if view.daily_check and view.daily_check.code not in ('catalogue_ready','catalogue_confirmed') %} · {{ view.daily_check.message }}{% endif %}</span>
+  {% set auto=view.latest_auto %}
+  <span>Dernier passage automatique <strong>{{ stamp(auto.at) if auto else 'En attente' }}</strong>{% if auto and auto.ref %} · {{ auto.ref }}{% endif %}{% if auto and auto.code not in ('catalogue_ready','catalogue_confirmed') %} · {{ 'En cours' if auto.code in ('queued','running') else auto.message }}{% endif %}</span>
   <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
 </div>
 <div class="cn-manual">
   <button type="button" class="primary" data-ed-check {% if view.busy or not view.online %}disabled{% endif %}>{{ 'Vérification en cours…' if view.busy else 'Vérifier sur EDOF' }}</button>
   <span role="status">
-    {% if view.previous_read %}{{ view.last.message }} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
+    {% if view.previous_read %}{% if view.busy and view.last.ref %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} en cours.{% else %}{{ view.last.message }}{% endif %} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
     {% elif view.busy %}{{ view.last.message }}
     {% elif not view.online %}Contrôle automatique à la connexion du jour. Hors veille, ouvre Intégrale EDOF pour activer la connexion.
     {% elif not view.fresh and view.last.code in ('catalogue_ready','catalogue_confirmed','catalogue_partial') %}Clique sur « Vérifier » pour actualiser les résultats et pouvoir modifier ou supprimer une fiche.
@@ -126,9 +128,12 @@
     <input type="hidden" name="operation" value="policy">
     <input type="hidden" name="previous" value="{{ view.policy }}">
     <p>Chaque jour à partir de 7 h, heure de Paris, dès que la connexion de Gestion Stagiaires est disponible. Un relevé incomplet peut être relu après 15 minutes, puis une heure.</p>
-    <label>Traitement de toutes les formations à venir
-      <select name="policy" required>{% for key,label in view.modes.items() %}<option value="{{ key }}" {% if view.policy==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-    </label>
+    <fieldset class="ed-mode-options">
+      <legend>Traitement de toutes les formations à venir</legend>
+      {% for key,label in view.modes.items() %}
+        <label><input type="radio" name="policy" value="{{ key }}" required {% if view.policy==key %}checked{% endif %}>{{ label }}</label>
+      {% endfor %}
+    </fieldset>
     <p>Les corrections reprennent les dates de cours du planning. Les créations reprennent le contact, l’adresse et la garantie de l’action identifiée sur EDOF. L’ouverture aux inscriptions et la suppression restent manuelles.</p>
     <p class="ed-note">Aucune écriture automatique sur les sessions exclues, réservées à Gestion Stagiaires ou ambiguës. Le traitement peut commencer aujourd’hui si le relevé est complet et récent.</p>
     <label class="ed-consent"><input name="confirmed" type="checkbox" required value="yes">J’autorise le traitement quotidien sélectionné sur EDOF.</label>

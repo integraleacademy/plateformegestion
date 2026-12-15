@@ -74,10 +74,14 @@ def decorate(view, data, excluded, policy, now):
     locals_=list(view["items_by_slot"].values())
     starts=Counter((r["course"],r["city"],r["start"]) for r in locals_)
     keys=Counter(r["key"] for r in catalogue)
+    latest=next((event for event in data["history"] if event.get("automatic")),None)
     view.update(policy=policy, modes=MODES, daily_check=data.get("daily_check"),
+                latest_auto=latest or data.get("daily_check"),
                 create_supported=bool(data.get("create_supported")))
     for r in locals_:
         r.update(excluded=r["slot"] in excluded, models=[], proposed="", automatic="")
+        r["pending"]=bool(view["busy"] and view["last"].get("sid")==r["sid"] and
+                          view["last"].get("operation") in ("create","update","open","close","delete"))
         if r["excluded"]:
             r.update(tone="excluded",status="Exclue du contrôle",operations=[],options=[])
             continue

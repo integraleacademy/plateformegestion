@@ -149,8 +149,10 @@ def compare(planning, data, links, now):
     verified = last.get("code") in successes
     # Keep the last reading visible while a new one runs. Never reopen
     # write controls until the latest verification itself has finished.
-    previous = next((event for event in data["history"] if event.get("operation") not in ("check","validate")
-                     or event.get("code") in successes),{})
+    # A rejected preflight is known not to have changed EDOF. Keep the last
+    # comparison visible with its timestamp until a write is uncertain.
+    previous = next((event for event in data["history"] if event.get("code") in
+                     (*successes,"catalogue_uncertain")),{})
     showing_previous = not verified and previous.get("code") in successes
     checked = data.get("checked") or 0
     fresh = verified and checked >= now - 1800

@@ -18,6 +18,13 @@
 .ed-actions .ed-skip { color:#505d68 }
 #ed-dialog select { width:100%; min-width:0; max-width:100%; font:inherit; padding:10px; white-space:normal; color:inherit; background:white; border:1px solid #bdcecc; border-radius:8px }
 #ed-dialog .dialog-form label, #ed-dialog .dialog-form > * { min-width:0 }
+#ed-dialog .dialog-form label:not(.ed-consent) { grid-template-columns:minmax(0,1fr) }
+#ed-dialog .dialog-form :is(select,input) { box-sizing:border-box }
+#ed-dialog .ed-mode-options { margin:16px 0; padding:0; border:0 }
+#ed-dialog .ed-mode-options legend { margin:0 0 7px; padding:0; font-weight:700 }
+#ed-dialog .ed-mode-options label { display:flex; align-items:flex-start; margin:4px 0; gap:9px; padding:9px; border:1px solid var(--line); border-radius:9px; cursor:pointer }
+#ed-dialog .ed-mode-options label:has(:checked) { color:#114e47; border-color:#478d81; background:#edf8f5 }
+#ed-dialog input[type=radio] { flex:none; width:17px; height:17px; min-height:17px; margin:2px 0 0; accent-color:#166359 }
 .ed-families { display:flex; flex-wrap:wrap; gap:7px; padding:0 18px 13px }
 .ed-families button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid #d5e4e3; color:#184c4a; background:white; border-radius:8px; padding:7px 12px; min-height:36px; font:inherit; font-size:.89rem; font-weight:650 }
 .ed-families button strong { font-variant-numeric:tabular-nums }
@@ -80,6 +87,7 @@
   .ed-panel .cn-manual { padding:0 12px 12px }
 }
 @media (max-width:550px) {
+  #ed-dialog .dialog-form footer button { white-space:normal; max-width:100% }
   #ed-dialog .ed-dates, #ed-dialog .ed-summary { grid-template-columns:1fr }
   #ed-dialog .ed-choices .edit-secondary { width:100% }
   #ed-dialog .dialog-form footer { flex-wrap:wrap }

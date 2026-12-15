@@ -15,7 +15,10 @@
   // never a request to check or change the remote catalogue.
   function scheduleRead(delay) {
     clearTimeout(timer);
-    timer = setTimeout(() => { if (!document.hidden) refresh(); }, delay);
+    timer = setTimeout(() => {
+      if (dialog.open) scheduleRead(6000);
+      else if (!document.hidden) refresh();
+    }, delay);
   }
 
   function notice(msg) {

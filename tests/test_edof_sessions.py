@@ -357,3 +357,45 @@ def test_gunicorn_workers_coordinate_using_real_file(site,monkeypatch):
     for i in range(2):
         edof.edof_daily.tick(host.app,host,edof)
     assert len(visits)==1 and visits[0][0] is host and visits[0][1] is edof
+
+
+def test_auto_job_presents_last_verified_results_until_readback(site):
+    client,data,records,issued=site
+    data["daily_check"]=dict(code="catalogue_expired",at=time.time()-3600,message="Ancien relevé")
+    data["history"].insert(0,dict(code="running",operation="update",sid="demo",ref="S27A",
+                                 automatic=True,at=time.time(),message="Lecture du catalogue"))
+    html=client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "Ancien relevé" not in html and "S27A en cours" in html
+    assert "Résultats du dernier contrôle affichés" in html
+    assert result(data)["demo.base"]["tone"]=="ok"
+    data["history"][0]["code"]="catalogue_stale"
+    assert result(data)["demo.base"]["tone"]=="ok"
+    assert not result(data)["demo.base"]["operations"]
+    data["history"][0]["code"]="catalogue_uncertain"
+    assert result(data)["demo.base"]["tone"]!="ok"
+
+
+def test_whole_batch_sequential_creations_with_fresh_model_each_time(site):
+    client,data,records,issued=site
+    form=_paris(site)
+    records.extend([dict(records[1],id="desp3",date_debut="2099-10-04",date_fin="2099-12-02",date_exam="2099-12-03"),
+                    dict(records[1],id="desp4",date_debut="2099-10-25",date_fin="2099-12-16",date_exam="2099-12-17"),
+                    dict(records[1],id="internal",date_debut="2099-06-07",date_fin="2099-07-09",
+                         date_exam="2099-07-12",catalogue_gestion_only=True)])
+    assert client.post("/sessions/edof",data=form).status_code==200
+    for i in range(3):
+        _run_daily(site)
+        assert len(issued)==i+1
+        intent=_claim(issued[-1]).json
+        assert intent["sid"]=="desp"+str(i+2)
+        assert intent["key"]==data["rows"][-1]["key"]
+        data["history"].insert(0,dict(code="running",operation="create",at=time.time(),automatic=True))
+        _run_daily(site)
+        assert len(issued)==i+1
+        data["rows"].append(dict(data["rows"][0],key=chr(98+i)*32,ref=intent["reference"],
+                                 start=intent["start"],end=intent["end"]))
+        data["version"]="next"+str(i)
+        data["history"][0].update(code="catalogue_confirmed")
+    _run_daily(site)
+    assert len(issued)==3
+    assert len([r for r in result(data,records).values() if r["tone"]=="ok"])==4

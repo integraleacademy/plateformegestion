@@ -106,6 +106,11 @@
           <span><strong>Intégrale Cockpit</strong><small>Tableau de bord de direction · Activité, priorités et sessions</small></span>
           <b>Ouvrir le cockpit &nbsp; →</b>
         </a>
+        <a class="cockpit-entry" href="{{ url_for('cockpit.achats_home') }}">
+          <img src="{{ url_for('cockpit.static', filename='mark.svg') }}" alt="">
+          <span><strong>Intégrale Achats</strong><small>Factures fournisseurs · Dépenses Qonto et justificatifs manquants</small></span>
+          <b>Voir les achats &nbsp; →</b>
+        </a>
         {% endif %}
 <div class="grid">
   <a class="card" href="{{ url_for('site_audience.dashboard') }}">

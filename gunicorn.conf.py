@@ -6,3 +6,5 @@ def post_worker_init(worker):
     services.jury_workflow.start(services.app, services)
     from services.cockpit import sources as cockpit_sources
     cockpit_sources.warm_up(services)
+    from services.cockpit import achats
+    achats.start(services.app)

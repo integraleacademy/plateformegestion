@@ -29,23 +29,39 @@ const form = creation.querySelector('form');
 const fields = form.elements;
 
 async function showTraineeCounts(grid) {
+  const pending = new Set(grid.querySelectorAll('.session-occupancy__detail'));
+  for (const detail of pending) detail.textContent = 'Chargement…';
   try {
     const response = await fetch(grid.dataset.countsUrl);
     if (!response.ok) return;
     const {counts} = await response.json();
-    for (const card of grid.querySelectorAll('[data-session-id]')) {
-      const badge = card.querySelector('.session-kpi');
+    for (const card of grid.querySelectorAll('.session-card[data-session-id]')) {
+      const badge = card.querySelector('.session-occupancy');
+      if (!badge) continue;
       const count = counts['platform-' + card.dataset.sessionId]
         ?? (badge.dataset.gestionId ? counts['gestion-' + badge.dataset.gestionId] : null);
-      if (!Number.isInteger(count)) continue;
-      const value = badge.querySelector('.session-kpi__value');
-      value.textContent = count;
-      value.removeAttribute('aria-label');
-      badge.querySelector('.session-kpi__label').textContent = count === 1 ? 'Stagiaire' : 'Stagiaires';
-      badge.title = 'Effectif inscrit dans Gestion Stagiaires';
+      if (!Number.isSafeInteger(count) || count < 0) continue;
+      badge.querySelector('[data-enrolled]').textContent = count;
+      const detail = badge.querySelector('.session-occupancy__detail');
+      pending.delete(detail);
+      const capacity = Number(badge.dataset.capacity);
+      if (!Number.isSafeInteger(capacity) || capacity < 1) {
+        detail.textContent = 'Capacité non renseignée';
+        continue;
+      }
+      const rate = 100 * count / capacity;
+      const free = Math.max(0, capacity - count);
+      const track = badge.querySelector('.session-occupancy__track');
+      const fill = track.firstElementChild;
+      fill.style.width = Math.min(100, rate) + '%';
+      fill.dataset.fill = rate >= 100 ? 'full' : rate < 70 ? 'low' : 'partial';
+      track.hidden = false;
+      detail.textContent = `${free} ${free === 1 ? 'libre' : 'libres'} · ${Math.round(rate)} %`;
     }
   } catch {
-    // The unavailable marker stays visible if the enrolment service is offline.
+    // Keep sessions usable when Gestion Stagiaires is offline.
+  } finally {
+    for (const detail of pending) detail.textContent = 'Effectif indisponible';
   }
 }
 

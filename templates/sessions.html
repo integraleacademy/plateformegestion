@@ -8,9 +8,9 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-visuals.css', v='cartes-20261126') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-dialogs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-distribution.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='etiquettes-20261216') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='remplissage-20261216') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='etiquettes-20261216') }}">
-  <script defer src="{{ url_for('static', filename='js/sessions.js', v='suivi-global-20261215') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/sessions.js', v='remplissage-20261216') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='horaires-20261216') }}"></script>
   {% if edof_access %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='etiquettes-20261216') }}">
@@ -143,7 +143,10 @@
       {% if formation or status != 'toutes' %}<a class="reset" href="{{ dashboard_url('', 'toutes') }}">{{ icon('close') }} Effacer les filtres</a>{% endif %}
     </div>
     {% if sessions %}
-      <div class="cards" data-counts-url="{{ url_for('session_trainee_counts') }}">
+      {% if sessions|selectattr('default_capacity')|first %}
+      <p class="session-occupancy-note">* Capacité par défaut du catalogue.</p>
+      {% endif %}
+      <div class="cards" data-counts-url="{{ url_for('session_trainee_counts', history=1 if status in ('terminees', 'toutes') else none) }}">
       {% for item in sessions %}
         {% set s = item.session %}{% set code = s.formation %}{% set label = formations.get(code,code) %}
         <article class="session-card" data-code="{{ code }}" data-state="{{ item.state }}" data-session-id="{{ s.id }}">
@@ -158,9 +161,11 @@
                 {% if item.state == 'a-venir' %}<span class="session-countdown" title="Dans {{ item.days_to_start }} jours">{{ 'Prochaine · ' if s.id == next_id }}J−{{ item.days_to_start }}</span>{% elif item.days_to_start == 0 %}<span class="session-countdown">Aujourd’hui</span>{% endif %}
               </div>
             </div>
-            <div class="session-kpi" title="Effectif indisponible" {% if s.catalogue_target_id %}data-gestion-id="{{ s.catalogue_target_id }}"{% endif %}>
-              <strong class="session-kpi__value" aria-label="Effectif indisponible">—</strong>
-              <span class="session-kpi__label">Stagiaires</span>
+            <div class="session-occupancy" data-capacity="{{ item.capacity or '' }}"{% if s.catalogue_target_id %} data-gestion-id="{{ s.catalogue_target_id }}"{% endif %}>
+              <span class="session-occupancy__label">{{ 'Inscrits / places' if item.capacity else 'Inscrits' }}</span>
+              <strong><span data-enrolled>—</span>{% if item.capacity %} / {{ item.capacity }}{% if item.default_capacity %}<span title="Capacité par défaut du catalogue">*</span>{% endif %}{% endif %}</strong>
+              <span class="session-occupancy__track" aria-hidden="true" hidden><span></span></span>
+              <span class="session-occupancy__detail">Effectif indisponible</span>
             </div>
           </header>
           {{ distribution(s, immediate=true) }}

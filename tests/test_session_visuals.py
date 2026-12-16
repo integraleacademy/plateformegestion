@@ -28,6 +28,7 @@ def test_card_counts_use_registered_trainees_and_never_invent_zero(monkeypatch):
     def fetch(url, **options):
         calls.append(url)
         assert options['headers'] == {'Authorization': 'Bearer test-catalogue'}
+        assert options['params'] == {'view': 'rosters'}
         return Reply()
 
     monkeypatch.setenv('SESSION_CATALOG_TOKEN', 'test-catalogue')
@@ -53,6 +54,60 @@ def test_card_counts_use_registered_trainees_and_never_invent_zero(monkeypatch):
     response = client.get(endpoint)
     assert response.status_code == 503
     assert response.get_json() == {'counts': {}}
+
+
+def test_past_effectifs_require_a_unique_period_and_respect_explicit_links(monkeypatch):
+    base = dict(formation="APS", date_debut="2020-06-02", date_fin="2020-06-30", date_exam="2020-07-01")
+    group = dict(id="old", **base)
+    plans = [group]
+    monkeypatch.setattr(app, "load_sessions", lambda: {"sessions":plans})
+    row = dict(id="gestion-local", sold=7, slug="aps", centre="puget",
+               start="2020-06-02", end="2020-06-30", exam="2020-07-01")
+    rows = [row]
+    counts = {"gestion-local":7, "platform-empty":0}
+    monkeypatch.setattr(session_catalogue, "_read_rosters", lambda: (counts, rows))
+    client = app.app.test_client()
+    with client.session_transaction() as auth:
+        auth.update(admin_logged=True, admin_session_version=app.ADMIN_SESSION_VERSION)
+    url = "/sessions/effectifs.json"
+    assert client.get(url).json["counts"] == {"platform-empty":0}
+    def history():
+        return client.get(url+"?history=1").json["counts"]
+    assert history() == {"platform-old":7, "platform-empty":0}
+    plans.append(dict(id="other", **base))
+    assert "platform-old" not in history()
+    plans.pop()
+    rows.append(dict(row, id="gestion-duplicate"))
+    assert "platform-old" not in history()
+    rows.pop()
+    group["date_exam"] = "2020-07-02"
+    assert "platform-old" not in history()
+    group["catalogue_target_id"] = "local"
+    assert history() == {"gestion-local":7, "platform-empty":0}
+    group.update(base, catalogue_target_id="")
+    counts["platform-old"] = 0
+    assert history()["platform-old"] == 0
+
+
+def test_occupancy_uses_the_same_capacity_and_default_marker_as_the_catalogue(monkeypatch):
+    base = dict(formation="APS", date_debut="2098-01-05", date_fin="2098-02-05",
+                date_exam="2098-02-06", steps=[], jurys=[])
+    plans = [dict(base, id="standard"), dict(base, id="small", catalogue_capacity=10),
+             dict(base, id="twelve", catalogue_capacity=12), dict(base, id="manual", formation="GENERAL")]
+    monkeypatch.setattr(app, "load_sessions", lambda: {"sessions":plans})
+    rows = {r["id"]:r for r in session_catalogue.rows(app, plans)}
+    assert rows["standard"]["capacity"] == 12 and rows["standard"]["default_capacity"]
+    assert rows["small"]["capacity"] == 10 and not rows["twelve"].get("default_capacity")
+    client = app.app.test_client()
+    with client.session_transaction() as auth:
+        auth.update(admin_logged=True, admin_session_version=app.ADMIN_SESSION_VERSION)
+    html = client.get("/sessions?statut=toutes").text
+    assert html.count('class="session-occupancy"') == 4 and 'effectifs.json?history=1' in html
+    assert html.count('data-capacity="12"') == 2 and 'data-capacity="10"' in html
+    assert html.count('title="Capacité par défaut du catalogue"') == 1
+    assert html.count('data-capacity=""') == 1
+    assert '0 libres' not in html and 'data-enrolled>—' in html
+    assert session_catalogue.card_capacity(dict(base, catalogue_capacity=0)) == (None, False)
 
 
 @pytest.mark.parametrize(('start', 'end', 'expected'), [

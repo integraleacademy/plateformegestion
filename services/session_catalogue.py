@@ -12,14 +12,15 @@ from services import jury_exams
 
 PERIODS = ("remote_start", "remote_end", "onsite_start", "onsite_end")
 SLUGS = {"APS": "aps", "A3P": "a3p-apr", "DIRIGEANT": "desp-dssp", "AFC_APS_SSIAP": "afc"}
+DEFAULT_CAPACITY = 12
 AVAILABILITY_URL = "https://gestionstagiaires-r5no.onrender.com/api/integrations/session-availability"
 _counts_lock = Lock()
 _counts_cache = None
 _next_counts_read = 0
 
 
-def registered_counts():
-    """Read the same registered-trainee totals used by Gestion Stagiaires, in one batch."""
+def _read_rosters():
+    """Fetch one batch, shared by the dashboard and the Cockpit."""
     global _counts_cache, _next_counts_read
     token = os.environ.get("SESSION_CATALOG_TOKEN")
     if not token:
@@ -28,13 +29,15 @@ def registered_counts():
         if monotonic() < _next_counts_read:
             return _counts_cache
         try:
-            reply = requests.get(AVAILABILITY_URL, headers={"Authorization": f"Bearer {token}"},
+            reply = requests.get(AVAILABILITY_URL, params={"view": "rosters"},
+                                 headers={"Authorization": f"Bearer {token}"},
                                  timeout=(3, 6), allow_redirects=False)
             reply.raise_for_status()
             payload = reply.json()
             if not isinstance(payload, dict) or payload.get("version") != 1 or not isinstance(payload.get("sessions"), list):
                 raise ValueError("Invalid session availability")
-            counts = {}
+            counts, historical = {}, []
+            today = datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
             for row in payload["sessions"]:
                 if not isinstance(row, dict) or row.get("deleted"):
                     continue
@@ -46,11 +49,62 @@ def registered_counts():
                 if row.get("slug") in ("recyclage-ssiap-1", "remise-a-niveau-ssiap-1") or (row.get("visibility") == "closed" and count == 0):
                     continue
                 counts[key] = None if key in counts else count
-            _counts_cache = {key: count for key, count in counts.items() if count is not None}
+                if key.startswith("gestion-") and isinstance(row.get("end"), str) and "" < row["end"] < today:
+                    historical.append(row)
+            _counts_cache = counts, historical
         except (requests.RequestException, ValueError):
             _counts_cache = None
         _next_counts_read = monotonic() + 60
         return _counts_cache
+
+
+def _past_period(row):
+    start = row.get("standard_start") or row.get("start")
+    return row.get("slug"), row.get("centre"), start, row.get("end")
+
+
+def registered_counts(services=None):
+    """Prefer explicit links. For pre-catalogue sessions require a unique exact period on both sides."""
+    snapshot = _read_rosters()
+    if snapshot is None:
+        return None
+    counts, historical = snapshot
+    # Keep unmatched historical identifiers and dates out of the browser response.
+    historical_ids = {row["id"] for row in historical}
+    result = {k: v for k, v in counts.items() if v is not None and k not in historical_ids}
+    if services is None or not historical:
+        return result
+    today = datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+    rosters, plans, targets = {}, {}, set()
+    for row in historical:
+        key = _past_period(row)
+        if all(isinstance(v, str) and v for v in key) and key[2] <= key[3] < today:
+            rosters[key] = None if key in rosters else row
+    if not rosters:
+        return result
+    for session in services.load_sessions()["sessions"]:
+        target = session.get("catalogue_target_id")
+        if isinstance(target, str) and target:
+            targets.add("gestion-" + target)
+        source = identity(services, session)
+        key = _past_period(source)
+        if key in rosters:
+            plans[key] = None if key in plans else (session, source)
+    for target in targets & historical_ids:
+        if counts.get(target) is not None:
+            result[target] = counts[target]
+    for key, plan in plans.items():
+        roster = rosters[key]
+        if not plan or not roster or roster["id"] in targets or counts.get(roster["id"]) is None:
+            continue
+        session, source = plan
+        sid = "platform-" + str(session.get("id") or "")
+        if sid in counts or session.get("archived") or session.get("catalogue_target_id"):
+            continue
+        if source["exam"] and roster.get("exam") and source["exam"] != roster["exam"]:
+            continue
+        result[sid] = counts[roster["id"]]
+    return result
 
 
 def level(session):
@@ -81,11 +135,24 @@ def set_gestion_only(session, enabled):
         session["catalogue_general_linked"] = True
 
 
-def identity(services, session):
+def _slug(session):
     kind = session.get("formation")
-    slug = "ssiap-" + level(session) if kind == "SSIAP" else SLUGS.get(kind)
     if kind == "GENERAL" and session.get("catalogue_general_linked"):
-        slug = "general"
+        return "general"
+    return "ssiap-" + level(session) if kind == "SSIAP" else SLUGS.get(kind)
+
+
+def card_capacity(session):
+    value = session.get("catalogue_capacity")
+    if value is None and _slug(session):
+        return DEFAULT_CAPACITY, True
+    if re.fullmatch(r"[0-9]{1,4}", str(value)) and int(value) > 0:
+        return int(value), False
+    return None, False
+
+
+def identity(services, session):
+    slug = _slug(session)
     return dict(slug=slug, centre=centre(session), start=services.session_input_date(session.get("date_debut")),
                 end=services.session_input_date(session.get("date_fin")), exam=services.session_input_date(session.get("date_exam")),
                 standard_start=session.get("catalogue_standard_start", "") if slug == "ssiap-1" else "")
@@ -207,9 +274,11 @@ def rows(services, sessions, *, include_past=False):
         item = {**key, "id": session["id"], "name": name(services, session),
                 "custom_name": bool(session.get("display_name")), "gestion_only": only,
                 "venue": session.get("catalogue_venue", ""), "deleted": withdrawn, "unscheduled": undated,
-                "edited": bool(session.get("catalogue_touched")), "capacity": session.get("catalogue_capacity", 12),
+                "edited": bool(session.get("catalogue_touched")), "capacity": session.get("catalogue_capacity"),
                 "visibility": visibility, "target": session.get("catalogue_target_id", ""),
                 "aliases": session.get("catalogue_aliases", [])}
+        if session.get("catalogue_capacity") is None:
+            item.update(capacity=DEFAULT_CAPACITY, default_capacity=True)
         for prefix, modality in (("remote", "elearning"), ("onsite", "presentiel")):
             period = {} if undated else services.session_modality_date_range(session, modality) or {}
             for boundary in ("start", "end"):

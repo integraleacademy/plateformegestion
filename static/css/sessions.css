@@ -203,7 +203,7 @@ td b { color:#95522c }
 .session-venue { margin-top:4px; color:#475569; font-size:13px; overflow-wrap:anywhere }
 .session-tags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:6px }
 .pill { display:inline-flex; align-items:center; min-height:26px; padding:4px 8px; border:1px solid; border-radius:999px; font-weight:800; font-size:11px; line-height:1.2; letter-spacing:.04em; text-transform:uppercase }
-.pill-training, .session-kpi, .session-card .milestone .session-glyph {
+.pill-training, .session-card .milestone .session-glyph {
   background:var(--card-tint); border:1px solid var(--card-line); color:var(--card-accent);
 }
 .pill-status { background:#f3f4f6; border-color:#e5e7eb; color:#475569 }
@@ -211,9 +211,20 @@ td b { color:#95522c }
 [data-state="en-cours"] .pill-status { background:#ecfdf3; border-color:#a7f3d0; color:#047857 }
 [data-state="incomplet"] .pill-status { background:#fffbeb; border-color:#fde68a; color:#92400e }
 .session-countdown { font-size:12px; font-weight:700; color:#475569 }
-.session-kpi { position:relative; flex:none; min-width:76px; padding:8px 10px; border-radius:16px; text-align:center }
-.session-kpi__value { display:block; line-height:1; font-size:24px; font-weight:900; font-variant-numeric:tabular-nums }
-.session-kpi__label { display:block; margin-top:5px; color:#475569; font-size:11px; font-weight:800; letter-spacing:.04em; text-transform:uppercase }
+.session-occupancy {
+  box-sizing:border-box; position:relative; flex:none; width:158px; max-width:100%;
+  display:grid; gap:5px; padding:9px 10px; text-align:left;
+  background:#fff; border:1px solid #e2e8f0; border-radius:12px;
+  color:#475569; font-size:12px; line-height:1.25; font-variant-numeric:tabular-nums;
+}
+.session-occupancy__label { font-weight:700 }
+.session-occupancy strong { color:#17243d; font-size:18px; font-weight:750; line-height:1.15 }
+.session-occupancy__track { height:6px; border-radius:5px; background:#e4e9f1; overflow:hidden }
+.session-occupancy__track span { display:block; height:100%; border-radius:inherit; background:#4b7cec }
+.session-occupancy__track [data-fill="low"] { background:#e5a545 }
+.session-occupancy__track [data-fill="full"] { background:#20ac89 }
+.session-occupancy__detail { font-weight:500 }
+.session-occupancy-note { margin:8px 0 12px; color:#526177; font-size:12px }
 
 .session-card .milestones {
   display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:12px;
@@ -283,8 +294,7 @@ dialog::backdrop { background:#14273586 }
 
 @media(max-width:820px) {
   .session-card__header { flex-direction:column }
-  .session-kpi { width:100%; display:flex; align-items:center; justify-content:center; gap:6px }
-  .session-kpi__label { margin:0 }
+  .session-occupancy { width:100% }
   .session-card .milestones .milestone > span { grid-template-columns:1fr; gap:2px }
   .session-card .milestone b { text-align:left }
   .session-actions { flex-direction:column }

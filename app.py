@@ -7700,7 +7700,8 @@ def sessions_home():
         if state in counts:
             counts[state] += 1
         if status in ("toutes", state):
-            rows.append(dict(session=row, state=state, start=start,
+            capacity, default_capacity = session_catalogue.card_capacity(row)
+            rows.append(dict(session=row, state=state, start=start, capacity=capacity, default_capacity=default_capacity,
                              days_to_start=(start.date() - today).days if start else None))
         if state == "terminees":
             continue
@@ -7742,7 +7743,7 @@ def sessions_home():
 
 @app.get("/sessions/effectifs.json")
 def session_trainee_counts():
-    counts = session_catalogue.registered_counts()
+    counts = session_catalogue.registered_counts(sys.modules[__name__] if request.args.get("history") == "1" else None)
     response = jsonify(counts=counts or {})
     response.headers["Cache-Control"] = "private, no-store"
     if counts is None:

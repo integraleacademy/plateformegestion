@@ -257,20 +257,57 @@ def test_catalogue_refresh_keeps_last_results_but_no_write_access(site):
     assert result(data)["demo.base"]["tone"]!="ok"
 
 
-def test_direct_controls_target_the_right_session_in_table_and_cards(site):
+def test_direct_controls_only_in_table_and_one_link_per_session(site):
     client,data,_,issued=site
     data["rows"][0].update(state="",registration="")
     html=client.get("/sessions/edof?statut=a-venir").json["html"]
     assert "Statut non précisé" not in html
+    card = html.split('<template data-ed-source="demo">')[1].split('</template>')[0]
+    assert card.count('<a ') == 1 and '<button' not in card and '<section' not in card
+    assert 'href="#edof-demo.sst"' in card and '>EDOF À VÉRIFIER</a>' in card
     for slot in ("demo.base","demo.sst"):
-        assert html.count(f'data-ed-check data-ed-slot="{slot}"') == 2
+        assert html.count(f'data-ed-check data-ed-slot="{slot}"') == 1
         for op in ("update","delete"):
-            assert html.count(f'data-ed-manage="{slot}" data-ed-direct="{op}"') == 2
+            assert html.count(f'data-ed-manage="{slot}" data-ed-direct="{op}"') == 1
     data["rows"][0]["start"]="2099-01-08"
     html=client.get("/sessions/edof?statut=a-venir").json["html"]
     assert 'data-ed-manage="demo.base" data-ed-direct="delete"' not in html
     assert 'data-ed-manage="demo.base" data-ed-direct="link"' in html
     assert not issued
+
+
+def test_edof_badge_requires_all_pathways_to_be_confirmed(site):
+    client, data, _, issued = site
+
+    def card():
+        html = client.get("/sessions/edof").json["html"]
+        return html.split('<template data-ed-source="demo">')[1].split('</template>')[0]
+
+    data["rows"][1]["registration"] = "open"
+    confirmed = card()
+    assert 'cn-badge cn-ok' in confirmed and confirmed.count('>EDOF OK</a>') == 1
+    data["history"].insert(0, dict(operation="check", code="running", at=time.time()))
+    assert '>EDOF EN COURS</a>' in card()
+    data["history"].pop(0)
+    data["checked"] -= 86401
+    assert '>EDOF À VÉRIFIER</a>' in card()
+    data["checked"] = time.time()
+    data["rows"].pop(0)
+    missing = card()
+    assert 'href="#edof-demo.base"' in missing and 'cn-badge cn-bad' in missing
+    assert 'EDOF OK' not in missing and not issued
+
+
+def test_edof_badge_points_to_excluded_pathway_if_other_is_confirmed(site):
+    client, data, _, issued = site
+    data["rows"][1]["registration"] = "open"
+    row = edof.current_view(host)[1]["items_by_slot"]["demo.base"]
+    response = client.post("/sessions/edof", data=dict(operation="exclude", slot=row["slot"],
+                           revision=row["revision"], csrf="valid", confirmed="yes"))
+    assert response.status_code == 200
+    html = client.get("/sessions/edof").json["html"]
+    assert 'href="#edof-demo.base" data-ed-show' in html and '>EDOF PARTIEL</a>' in html
+    assert 'EDOF OK' not in html and not issued
 
 
 def test_family_summary_keeps_local_distribution_separate_from_edof(site):
@@ -357,7 +394,8 @@ def test_exclude_reinstate_and_manual_create(site):
     assert client.post("/sessions/edof",data=dict(**common,operation="exclude")).status_code==200
     assert client.post("/sessions/edof",data=form).status_code==200
     assert client.post("/sessions/edof",data=create).status_code==409
-    assert "hors contrôle" in client.get("/sessions/edof?statut=a-venir").json["html"]
+    html = client.get("/sessions/edof?statut=a-venir").json["html"]
+    assert "hors contrôle" in html and ">EDOF EXCLU</a>" in html
     _run_daily(site)
     assert not issued
     assert client.post("/sessions/edof",data=dict(**common,operation="include")).status_code==200

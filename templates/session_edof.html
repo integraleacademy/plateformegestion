@@ -224,17 +224,32 @@
   </form>
 </template>
 {% for sid, group in rows|groupby('sid') %}
+  {# One link per session, prioritising the pathway that needs attention. #}
+  {% set active = group|rejectattr('excluded')|list %}
+  {% set issues = active|rejectattr('tone','equalto','ok')|list %}
+  {% set missing = issues|selectattr('tone','equalto','bad')|list %}
+  {% set excluded = group|selectattr('excluded')|list %}
+  {% set target = (missing or issues or excluded or group)|first %}
+  {% if not active %}
+    {% set tone, label = 'muted', 'EXCLU' %}
+  {% elif view.busy %}
+    {% set tone, label = 'new', 'EN COURS' %}
+  {% elif not view.checked %}
+    {% set tone, label = 'muted', 'EN ATTENTE' %}
+  {% elif view.previous_read or not view.current %}
+    {% set tone, label = 'warn', 'À VÉRIFIER' %}
+  {% elif missing %}
+    {% set tone, label = 'bad', 'INTROUVABLE' if missing|length == group|length else 'À VÉRIFIER' %}
+  {% elif issues %}
+    {% set tone, label = 'warn', 'À VÉRIFIER' %}
+  {% elif excluded %}
+    {% set tone, label = 'muted', 'PARTIEL' %}
+  {% else %}
+    {% set tone, label = 'ok', 'OK' %}
+  {% endif %}
   <template data-ed-source="{{ sid }}">
-    <section class="cn-card ed-card" aria-label="Intégrale EDOF">
-      <div><strong>INTÉGRALE EDOF</strong><a class="cn-ref" href="#edof-{{ group[0].slot }}" data-ed-show>Voir le suivi →</a></div>
-      {% for r in group %}
-        <div class="ed-variant"><span>{{ r.label }}</span>{{ badge(r) }}</div>
-        {% if r.remote %}<small>{{ r.remote.ref }} · {{ period(r.remote.start,r.remote.end) }}{{ edof_info(r.remote) }}</small>{% endif %}
-        {{ manage(r) }}
-      {% endfor %}
-      {% if view.checked %}<small>Contrôle du {{ stamp(view.checked) }}{% if view.previous_read %} · Résultats précédents{% endif %}</small>{% endif %}
-      <p class="cn-note" role="status" hidden></p>
-    </section>
+    <a class="cn-badge cn-{{ tone }}" href="#edof-{{ target.slot }}" data-ed-show
+       title="{% for r in group %}{{ r.label }} · {{ r.status }}{% if not loop.last %} — {% endif %}{% endfor %}{% if view.checked %} · Contrôle du {{ stamp(view.checked) }}{% endif %}">EDOF {{ label }}</a>
   </template>
 {% endfor %}
 

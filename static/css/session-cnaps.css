@@ -2,13 +2,12 @@
   margin:0 0 20px; background:#fff; border:1px solid var(--line); border-radius:15px;
   box-shadow:0 3px 8px #192a3805; scroll-margin-top:12px; font-size:var(--catalogue-secondary);
 }
-.cn-top, .cn-dates, .cn-wrap, .cn-card > div { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
-.cn-top, .cn-card > div { justify-content:space-between }
-.cn-top { padding:15px 18px; gap:12px }
+.cn-top, .cn-dates, .cn-wrap { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.cn-top { justify-content:space-between; padding:15px 18px; gap:12px }
 .cn-top > .cn-wrap:first-child { flex-wrap:nowrap; gap:12px }
 .cn-symbol { width:42px; height:42px; background:var(--brand); color:var(--gold); border-radius:12px; flex:none; display:grid; place-items:center }
 .cn-top h2 { font-size:1.21rem; font-weight:740; letter-spacing:-.03em; margin:0; line-height:1.3 }
-.cn-panel small, .cn-card small { display:block; font-size:.86rem; font-weight:500; color:var(--muted); margin-top:3px }
+.cn-panel small { display:block; font-size:.86rem; font-weight:500; color:var(--muted); margin-top:3px }
 .cn-dates { border-top:1px solid #e6ecf0; padding:11px 18px; color:var(--muted); gap:8px 26px; font-variant-numeric:tabular-nums }
 .cn-dates strong { display:inline-block; font-weight:670; color:var(--ink); margin-left:3px }
 .sync-times { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:0 18px 14px }
@@ -55,10 +54,6 @@ a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
 .cn-body details, .cn-form details { padding:10px 2px; border-top:1px solid var(--line) }
 .cn-body summary, .cn-form summary { font-weight:670 }
 .cn-body details[open] summary, .cn-log { margin-bottom:8px }
-.cn-card, .cn-off { border-radius:12px; background:#f6f8fa; border:1px solid #e3e8ec; padding:10px 12px; font-size:.87rem }
-.cn-card { display:grid; gap:6px }
-.cn-card > div:first-child strong { font-size:.81rem; letter-spacing:.05em }
-.cn-card small, .cn-off { font-size:.81rem; color:#455a6b }
 .cn-form { width:min(94vw,800px); margin:4vh auto; padding:clamp(16px,4vw,36px); font-size:1rem; overflow-wrap:anywhere }
 .cn-form h1, .cn-form p, .cn-form form { margin:16px 0 }
 .cn-form textarea { display:block; width:100%; padding:12px; margin:8px 0 16px; border:1px solid #7e94a5; border-radius:9px; resize:vertical; font:14px/1.5 monospace }

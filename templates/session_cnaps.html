@@ -17,19 +17,21 @@
 
 {% macro cnaps_card(data, sid) %}
   {% set row = data.cards.get(sid) %}
-  {% if row %}
-    <section class="cn-card" aria-label="Synchronisation CNAPS">
-      <div><strong>CNAPS</strong><a class="cn-ref" href="{{ link('toutes', 'cn-' ~ sid) if row in data.rows else link('toutes') }}">Voir le suivi →</a></div>
-      {% for label, item in [('Formation',row.F), ('Examen',row.E)] %}
-        <div><span>{{ label }}{% if item.ref %} · {{ portal(item.ref) }}{% endif %}</span>{{ badge(item) }}</div>
-        {% if item.remote and item.remote != item.planned %}<small>Au CNAPS le {{ stamp(item.remote) }} · prévu le {{ stamp(item.planned, 'date à définir') }}</small>{% endif %}
-      {% endfor %}
-      {% set dates = [row.F.checked, row.E.checked]|select|list %}
-      {% if dates %}<small>Dernier contrôle CNAPS le {{ stamp(dates|max) }}</small>{% endif %}
-    </section>
+  {% if data.unavailable %}
+    {% set tone, label = 'muted', 'INDISPONIBLE' %}
+  {% elif not row %}
+    {% set tone, label = 'muted', 'HORS SUIVI' %}
+  {% elif 'bad' in (row.F.tone, row.E.tone) %}
+    {% set tone, label = 'bad', 'ÉCHEC' %}
+  {% elif data.stale or (data.log and data.log[0].result == 'erreur') %}
+    {% set tone, label = 'warn', 'À VÉRIFIER' %}
+  {% elif row.ok %}
+    {% set tone, label = 'ok', 'OK' %}
   {% else %}
-    <div class="cn-off">CNAPS · {{ 'Suivi indisponible' if data.unavailable else 'Hors du suivi des sessions à venir' }}</div>
+    {% set tone, label = 'warn', 'À SYNCHRONISER' if row.F.tone == row.E.tone == 'new' else 'À VÉRIFIER' %}
   {% endif %}
+  <a class="cn-card cn-badge cn-{{ tone }}" href="{{ link('toutes', 'cn-' ~ sid) if row and row in data.rows else link('toutes') }}"
+     title="{% if row %}Formation · {{ row.F.label }} — Examen · {{ row.E.label }}{% if data.stale %} · Relevé ancien{% endif %}{% else %}Voir le suivi CNAPS{% endif %}">CNAPS {{ label }}</a>
 {% endmacro %}
 
 {% macro cell(item, key) %}

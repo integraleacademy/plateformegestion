@@ -8,13 +8,13 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-visuals.css', v='cartes-20261126') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-dialogs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-distribution.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='suivi-global-20261215') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='horaires-20261216') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='etiquettes-20261216') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='etiquettes-20261216') }}">
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='suivi-global-20261215') }}"></script>
   <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='horaires-20261216') }}"></script>
   {% if edof_access %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='horaires-20261216') }}">
-  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='horaires-20261216') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='etiquettes-20261216') }}">
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='etiquettes-20261216') }}"></script>
   {% endif %}
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
 </head>
@@ -165,11 +165,15 @@
           </header>
           {{ distribution(s, immediate=true) }}
           {{ milestones(s, show_period=true) }}
-          {% if code in ('APS','A3P') %}{{ cnaps_card(cnaps, s.id) }}{% endif %}
-          {% if edof_access and code in ('APS','A3P','SSIAP','DIRIGEANT') and not s.archived %}
-            <div data-ed-card="{{ s.id }}" hidden></div>
+          {% set show_cnaps = code in ('APS','A3P') %}
+          {% set show_edof = edof_access and code in ('APS','A3P','SSIAP','DIRIGEANT') and not s.archived %}
+          {% if item.state != 'terminees' and (show_cnaps or show_edof or s.id in prefecture.cards) %}
+            <div class="session-sync" role="group" aria-label="Synchronisations">
+              {% if show_edof %}<span data-ed-card="{{ s.id }}" hidden></span>{% endif %}
+              {% if show_cnaps %}{{ cnaps_card(cnaps, s.id) }}{% endif %}
+              {% if s.id in prefecture.cards %}{{ prefecture_card(prefecture.cards[s.id]) }}{% endif %}
+            </div>
           {% endif %}
-          {% if s.id in prefecture.cards %}{{ prefecture_card(prefecture.cards[s.id]) }}{% endif %}
           {% set contracts = session_trainer_contract_summary(s) %}
           {% if contracts or item.state != 'terminees' %}
           <section class="follow-up" aria-label="Organisation de la session">

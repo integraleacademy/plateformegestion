@@ -4,11 +4,14 @@
 {%- endmacro %}
 
 {% macro prefecture_card(item) %}
-  <section class="cn-card" aria-label="Déclaration en préfecture">
-    <div><strong>PRÉFECTURE · {{ item.level }}</strong><span class="cn-badge cn-{{ item.tone }}">{{ item.label }}</span></div>
-    {% if item.exam %}<div><span>Examen le {{ item.exam|datefr }}</span><span>Limite le {{ item.due|datefr }}</span></div>{% endif %}
-    <div><small>{{ item.detail }}</small><a class="cn-ref" href="{{ link('tous') }}-{{ item.sid }}">Voir le suivi →</a></div>
-  </section>
+  {% set tone = 'warn' if item.tone == 'new' else item.tone %}
+  {% if item.declared %}
+    {% set label = 'OK' if tone == 'ok' else 'DÉCLARÉ TARDIVEMENT' %}
+  {% else %}
+    {% set label = 'EN RETARD' if tone == 'bad' and not item.previous else item.label|upper %}
+  {% endif %}
+  <a class="cn-card cn-badge cn-{{ tone }}" href="{{ link('tous') }}-{{ item.sid }}"
+     title="{{ item.level }} · {{ item.label }}{% if item.due %} · Limite le {{ item.due|datefr }}{% endif %} · {{ item.detail }}">PRÉFECTURE {{ label }}</a>
 {% endmacro %}
 
 {% macro actions(item, view) %}

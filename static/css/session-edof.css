@@ -1,4 +1,3 @@
-.session-card [data-ed-card] { position:relative; z-index:1 }
 .ed-panel .cn-symbol { background:#134c4b; color:#d5f3ea }
 .ed-panel .cn-symbol .icon { width:24px; height:24px }
 .ed-tools, .ed-families, .ed-order { display:flex; align-items:center; flex-wrap:wrap; gap:7px }
@@ -13,13 +12,11 @@
 .ed-connection::before { content:""; width:8px; height:8px; border-radius:50%; background:#93a0aa }
 .ed-connection.is-live { color:#136550 }
 .ed-connection.is-live::before { background:#189773; box-shadow:0 0 0 3px #def3eb }
-.ed-card { background:#f3f9f8; border-color:#d6e8e4; overflow-wrap:anywhere }
-.ed-card > div:first-child strong { color:#125f57 }
 .ed-panel .cn-toggle { font-family:inherit }
 .ed-policy { display:flex; flex-wrap:wrap; align-items:center; gap:5px 24px; margin:0 18px 12px; padding:9px 13px; border:1px solid #d6e8e4; border-radius:9px; background:#f3f9f8; color:#334e4d; font-size:.91rem }
 .ed-policy strong { color:#134c4b }
 .ed-policy .ed-manage { margin-left:auto }
-.ed-panel .cn-excluded, .ed-card .cn-excluded { background:#eef1f4; color:#485662 }
+.ed-panel .cn-excluded { background:#eef1f4; color:#485662 }
 .ed-actions .ed-skip { color:#505d68 }
 #ed-dialog select { width:100%; min-width:0; max-width:100%; font:inherit; padding:10px; white-space:normal; color:inherit; background:white; border:1px solid #bdcecc; border-radius:8px }
 #ed-dialog .dialog-form label, #ed-dialog .dialog-form > * { min-width:0 }
@@ -37,17 +34,14 @@
 .ed-log { display:grid; grid-template-columns:170px 1fr 2fr; gap:12px; border-top:1px solid var(--line); padding:9px 0 }
 .ed-log time { color:var(--muted) }
 .ed-manage, .ed-reload, #ed-dialog .cn-ref { background:transparent; padding:4px 0; font-weight:680; text-align:left }
-.ed-card .ed-manage { color:#0d6055 }
-.ed-card .cn-badge { margin-left:auto }
 .ed-panel #ed-detail th[scope=row] > a { display:block; margin-bottom:5px }
-.ed-panel .ed-actions, .ed-card > .ed-actions { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:6px }
+.ed-panel .ed-actions { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:6px }
 .ed-actions button { min-height:34px; font:inherit; font-weight:650; font-size:.84rem; padding:6px 9px; border-radius:8px; line-height:1.25 }
 .ed-actions .ed-action { background:white; color:#204e70; border:1px solid #c9d9e3 }
 .ed-actions .ed-update { color:white; background:#126359; border-color:#126359 }
 .ed-actions .ed-delete { color:#a12534; border-color:#eac3c9 }
 .ed-actions .ed-action:enabled:hover { box-shadow:inset 0 0 0 1px currentColor }
 .ed-actions button:disabled { opacity:.58; cursor:default }
-.ed-card .ed-actions + .ed-variant { border-top:1px solid #d6e8e4; padding-top:10px; margin-top:4px }
 @media (min-width:811px) {
   .ed-panel #ed-detail thead th:first-child { width:24% }
   .ed-panel #ed-detail thead th:last-child { width:34% }

@@ -22,9 +22,8 @@
     }, delay);
   }
 
-  function notice(msg, source) {
-    const destination = dialog.open ? dialog.querySelector('[role=alert]')
-      : source?.closest('.ed-card')?.querySelector('[role=status]') || feedback;
+  function notice(msg) {
+    const destination = dialog.open ? dialog.querySelector('[role=alert]') : feedback;
     destination.textContent = msg || '';
     destination.hidden = !msg;
   }
@@ -104,7 +103,7 @@
     for (const card of document.querySelectorAll('[data-ed-card]')) {
       const template = cards.get(card.dataset.edCard);
       card.hidden = !template;
-      if (template) card.replaceChildren(template.content.cloneNode(true));
+      card.replaceChildren(template ? template.content.cloneNode(true) : '');
     }
     showDetails();
     if (active.hasAttribute('data-ed-course')) {
@@ -138,7 +137,10 @@
       templates.clear();
       body.replaceChildren();
       head.innerHTML = '<button type="button" class="cn-toggle" data-ed-reload>Réessayer</button>';
-      for (const card of document.querySelectorAll('[data-ed-card]')) card.hidden = true;
+      for (const card of document.querySelectorAll('[data-ed-card]')) {
+        card.innerHTML = '<a class="cn-badge cn-muted" href="#edof">EDOF INDISPONIBLE</a>';
+        card.hidden = false;
+      }
       scheduleRead(30000);
     } finally {
       loading = false;
@@ -148,7 +150,7 @@
   async function send(fields, submit) {
     if (sending) return;
     if (loading) {
-      notice('Actualisation en cours. Réessaie dans un instant.', submit);
+      notice('Actualisation en cours. Réessaie dans un instant.');
       return;
     }
     sending = true;
@@ -157,13 +159,13 @@
     submit.disabled = true;
     const original = submit.textContent;
     submit.textContent = 'Transmission…';
-    notice('', submit);
+    notice('');
     let result;
     try {
       result = await fetchResult({method:'POST',body:fields});
       if (dialog.open) dialog.close();
     } catch (error) {
-      notice(error.message || 'La demande reste à vérifier dans l’historique.', submit);
+      notice(error.message || 'La demande reste à vérifier dans l’historique.');
       scheduleRead(30000);
       if (['create','delete','update','open','close'].includes(fields.get('operation'))) {
         submit.textContent = 'Vérifier avant un nouvel envoi';

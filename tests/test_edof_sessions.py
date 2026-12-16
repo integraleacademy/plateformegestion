@@ -764,6 +764,8 @@ def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
         ref="S27A",sid="demo",start="2099-01-05",end="2099-01-15",at=time.time()-100))
     html=client.get("/sessions/edof").json["html"]
     assert "Dates retrouvées sur le relevé partiel" in html and "Dates confirmées depuis" not in html
+    assert "La fiche est présente sur EDOF aux dates prévues" in html
+    assert "Modification en attente" not in html
     assert "Non renseignée" in html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
     data["history"][0].update(code="catalogue_ready")
     data.update(complete=True)
@@ -771,6 +773,46 @@ def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
     data["history"][-1]["ref"] = "OTHER"
     html = client.get("/sessions/edof").json["html"]
     assert "Non renseignée" in html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
+
+
+@pytest.mark.parametrize("reason", ["omitted", "changed", "excluded", "old", "new_link", "same_course", "sent"])
+def test_missing_course_shows_only_recent_previous_evidence_without_actions(site, reason, monkeypatch):
+    client, data, records, issued = site
+    prior = time.time() - (86430 if reason == "old" else 600)
+    data.update(checked=prior)
+    data["history"][0].update(at=prior)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(time, "time", lambda: prior+1)
+        edof.current_view(host)  # Background scan, even without an open user tab.
+    with edof.connect(host) as db:
+        assert db.execute("SELECT checked FROM edof_display_check").fetchone()[0] == prior
+    data.update(complete=False, checked=time.time(), rows=[data["rows"][1]])
+    data["history"].insert(0,dict(operation="check", code="catalogue_partial", at=time.time()))
+    if reason == "changed":
+        records[0]["date_fin"]="2099-01-17"
+    if reason == "same_course":
+        data["rows"].append(remote("z",start="2099-10-10",end="2099-10-23"))
+    if reason == "sent":
+        data["history"].insert(1,dict(operation="update", sid="demo", code="catalogue_uncertain", at=prior+1))
+    with edof.connect(host) as db:
+        if reason == "excluded":
+            edof.edof_daily.set_excluded(db,"demo.base",True)
+        if reason == "new_link":
+            db.execute("INSERT INTO edof_links VALUES(?,?,?)",("demo.base","j"*32,time.time()))
+    row=edof.current_view(host)[1]["items_by_slot"]["demo.base"]
+    assert not row["remote"] and not row["operations"] and not row["automatic"] and row["tone"] != "ok"
+    html=client.get("/sessions/edof").json["html"]
+    assert not issued and "S27A" not in html
+    if reason=="omitted":
+        assert row["previously_seen"] == prior
+        assert "Présente au dernier contrôle complet" in html
+        assert "<strong>1</strong> présent au dernier contrôle complet" in html
+        assert "Dernière présence vérifiée le" in html
+        data.update(complete=True,checked=time.time())
+        data["history"][0]["code"]="catalogue_ready"
+        assert "Présente au dernier contrôle complet" not in client.get("/sessions/edof").json["html"]
+    else:
+        assert "Présente au dernier contrôle complet" not in html
     assert not issued
 
 

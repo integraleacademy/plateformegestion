@@ -50,6 +50,8 @@ def connect(services):
         slot TEXT PRIMARY KEY, target TEXT NOT NULL UNIQUE, updated REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_tickets (
         hash TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_display_check (
+        id INTEGER PRIMARY KEY CHECK(id=1), checked REAL NOT NULL, matches TEXT NOT NULL)""")
     edof_daily.install(db)
     edof_recovery.install(db)
     return db
@@ -210,6 +212,13 @@ def compare(planning, data, links, now):
                 history=data["history"], last=last, complete=data.get("complete"), checked=checked)
 
 
+def dates_seen(view, event):
+    return bool(view["checked"] > event["at"] and event.get("ref")
+                and any(r["sid"] == event.get("sid") and r["remote"] and r["tone"] == "ok"
+                        and all(r["remote"][key] == event.get(key) for key in ("ref", "start", "end"))
+                        for r in view["items_by_slot"].values()))
+
+
 def last_catalogue_change(view):
     """Display only. A later check must never replace a write's timestamp."""
     for event in view["history"]:  # Newest first, manual and automatic together.
@@ -220,16 +229,46 @@ def last_catalogue_change(view):
         # A lost receipt may be followed by a successful catalogue read.
         # Require the same linked session, reference and both requested dates.
         if (event.get("code") == "catalogue_uncertain" and event["operation"] in ("create", "update")
-                and view["complete"] and view["checked"] > event["at"] and event.get("ref")
-                and any(r["sid"] == event.get("sid") and r["remote"] and r["tone"] == "ok"
-                        and all(r["remote"][key] == event.get(key) for key in ("ref", "start", "end"))
-                        for r in view["items_by_slot"].values())):
+                and view["complete"] and dates_seen(view, event)):
             return event
     return None
 
 
 def ticket_hash(ticket):
     return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+def display_last_complete(db, view, data, planning, links, now):
+    """Keep only fingerprints for display when EDOF omits a whole course.
+
+    Never merge snapshots. No old catalogue record, identifier, or permission
+    is available to the matching or write paths.
+    """
+    if not view["current"]:
+        return
+    checked = view["checked"]
+    prior = db.execute("SELECT checked,matches FROM edof_display_check WHERE id=1").fetchone()
+    rows = view["items_by_slot"]
+    if view["complete"]:
+        if view["previous_read"] or (prior and checked <= prior[0]):
+            return
+        matches = [revision(planning[s], links.get(s)) for s,r in rows.items()
+                   if r["tone"] == "ok" and not r["excluded"] and r["remote"]]
+        db.execute("""INSERT INTO edof_display_check VALUES(1,?,?)
+            ON CONFLICT(id) DO UPDATE SET checked=excluded.checked, matches=excluded.matches
+            WHERE excluded.checked>edof_display_check.checked""", (checked, json.dumps(matches)))
+        return
+    if not prior or not now-86400 <= prior[0] < checked:
+        return
+    seen_courses = {item["course"] for item in data["rows"]}
+    changed = {event.get("sid") for event in view["history"]
+               if event.get("operation") in OPERATIONS and (event.get("at") or 0) > prior[0]}
+    matches = set(json.loads(prior[1]))
+    for slot, row in rows.items():
+        if (row["course"] not in seen_courses and row["sid"] not in changed
+                and not (row["excluded"] or row["pending"] or row["creation_hold"] or row["remote"])
+                and revision(planning[slot], links.get(slot)) in matches):
+            row["previously_seen"] = prior[0]
 
 
 def current_view(services):
@@ -253,9 +292,12 @@ def current_view(services):
     now=time.time()
     view=compare(planning,data,links,now)
     edof_daily.decorate(view,data,excluded,policy,now,holds=holds,internal=internal,included=included)
-    with closing(connect(services)) as db:
+    with closing(connect(services)) as db,db:
         edof_recovery.decorate(db,view,data,now)
         view["readback"]=edof_daily.readback_state(db,view,datetime.fromtimestamp(now,PARIS))
+        if view["readback"]:
+            view["readback"]["seen"] = dates_seen(view,view["readback"]["change"])
+        display_last_complete(db,view,data,planning,links,now)
     view["changes"]=[dict(item=planning.get(s),action=a,at=t) for s,a,t in changes]
     return data,view,records
 

@@ -4,6 +4,8 @@
 {% macro badge(r) -%}
   {% if not view.current and not r.excluded and view.readback and view.readback.target and view.readback.target.slot == r.slot %}
     <span class="cn-badge cn-warn">{{ 'Création' if view.readback.change.operation == 'create' else 'Modification' }} à confirmer</span>
+  {% elif r.previously_seen %}
+    <span class="cn-badge cn-new">Présente au dernier contrôle complet</span>
   {% elif not view.current and r.status in ('À revérifier', 'Contrôle en cours') %}
     <span class="cn-badge cn-new">{{ 'Présente au dernier contrôle' if r.remote else 'Présence à confirmer' }}</span>
   {% else %}
@@ -45,12 +47,14 @@
 {% set subset = upcoming|selectattr('family', 'equalto', family)|list if family else upcoming %}
 {% set ok = subset|selectattr('tone','equalto','ok')|list|length %}
 {% set excluded = subset|selectattr('excluded')|list|length %}
-{% set todo = subset|length-ok-excluded %}
+{% set seen = subset|selectattr('previously_seen','defined')|list|length %}
+{% set todo = subset|length-ok-excluded-seen %}
 <template data-ed-head="{{ family }}">
   {% if rows %}
     <span class="cn-stat cn-all"><strong>{{ subset|length }}</strong> à venir</span>
     {% if view.current %}
       {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</span>{% endif %}
+      {% if seen %}<span class="cn-stat cn-all"><strong>{{ seen }}</strong> présent{{ 's' if seen != 1 }} au dernier contrôle complet</span>{% endif %}
       {% if todo %}<span class="cn-stat cn-warn"><strong>{{ todo }}</strong> {{ 'à vérifier' if view.complete else ('non confirmé' if todo == 1 else 'non confirmés') }}</span>{% endif %}
     {% elif subset|length > excluded %}
       <span class="cn-stat cn-warn">{{ 'Contrôle en cours' if view.busy else ('Catalogue à relire' if view.checked else 'En attente du premier contrôle') }}</span>
@@ -111,11 +115,12 @@
     {% if view.readback %}
       {% set retry = view.readback %}
       {% if retry.target %}<strong>{{ retry.target.label }} · {{ cities.get(retry.target.city, 'Centre à préciser') }} · {{ period(retry.change.start, retry.change.end) }}</strong> · {% endif %}
-      {{ 'Création' if retry.change.operation == 'create' else 'Modification' }} en attente d’une nouvelle lecture du catalogue.
+      {% if retry.seen %}La fiche est présente sur EDOF aux dates prévues. Le relevé du catalogue reste partiel.
+      {% else %}{{ 'Création' if retry.change.operation == 'create' else 'Modification' }} en attente d’une nouvelle lecture du catalogue.{% endif %}
       {% if view.busy %}Vérification en cours.
       {% elif retry.scheduled %}La plateforme vérifiera automatiquement le résultat{{ ' dès la reconnexion à EDOF' if not view.online }}.
-      {% else %}La confirmation reste en attente. Prochain contrôle quotidien dès 7 h.{% endif %}
-      Les autres lignes affichent le dernier contrôle disponible.
+      {% else %}Prochain contrôle quotidien dès 7 h.{% endif %}
+      {% if not view.current %}Les autres lignes affichent le dernier contrôle disponible.{% endif %}
     {% elif view.previous_read %}{% if view.busy and view.last.ref %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} en cours.{% else %}{{ view.last.message }}{% endif %} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
     {% elif view.busy %}{{ view.last.message }}
     {% elif not view.current and view.checked %}Les résultats sont en attente d’une nouvelle lecture du catalogue. {{ 'Clique sur « Vérifier sur EDOF » pour actualiser le suivi.' if view.online else 'La connexion EDOF est indisponible.' }}
@@ -165,7 +170,7 @@
           {% if r.planned and not r.creation_hold and not r.pending %}<small>{{ 'Création' if r.planned == 'create' else 'Correction' }} automatique sous réserve du contrôle EDOF</small>{% endif %}
         </th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
-        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
+        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif r.previously_seen %}Dernière présence vérifiée le {{ stamp(r.previously_seen) }}{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
         <td>{{ manage(r) }}</td>
       </tr>
       {% endfor %}
@@ -276,6 +281,8 @@
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
   {% elif missing %}
     {% set tone, label = 'bad', 'INTROUVABLE' if missing|length == group|length else 'À VÉRIFIER' %}
+  {% elif issues and issues|selectattr('previously_seen','defined')|list|length == issues|length %}
+    {% set tone, label = 'new', 'RELEVÉ PARTIEL' %}
   {% elif issues %}
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
   {% elif excluded %}
@@ -285,7 +292,7 @@
   {% endif %}
   <template data-ed-source="{{ sid }}">
     <a class="cn-badge cn-{{ tone }}" href="#edof-{{ target.slot }}" data-ed-show
-       title="{% for r in group %}{{ r.label }} · {{ r.status }}{% if not loop.last %} — {% endif %}{% endfor %}{% if view.checked %} · Contrôle du {{ stamp(view.checked) }}{% endif %}">EDOF {{ label }}</a>
+       title="{% for r in group %}{{ r.label }} · {% if r.previously_seen %}Présente le {{ stamp(r.previously_seen) }}{% else %}{{ r.status }}{% endif %}{% if not loop.last %} — {% endif %}{% endfor %}{% if view.checked %} · Contrôle du {{ stamp(view.checked) }}{% endif %}">EDOF {{ label }}</a>
   </template>
 {% endfor %}
 
@@ -324,7 +331,7 @@
       {% if remote %}
         <div class="ed-id"><strong>Session {{ remote.ref }}</strong><small>Offre {{ remote.offer }} · Action {{ remote.action }} · {{ cities.get(remote.city,'Centre non précisé') }}{{ edof_info(remote) }}</small></div>
       {% endif %}
-      <p class="ed-note">{% if view.checked %}Dernier contrôle le {{ stamp(view.checked) }}.{% else %}Premier contrôle en attente.{% endif %}</p>
+      <p class="ed-note">{% if r.previously_seen %}Présence vérifiée le {{ stamp(r.previously_seen) }}. EDOF n’a pas renvoyé cette formation lors du dernier contrôle.{% elif view.checked %}Dernier contrôle le {{ stamp(view.checked) }}.{% else %}Premier contrôle en attente.{% endif %}</p>
       {% if r.operations %}
         <div class="ed-choices" data-ed-choices>
           {% for op in r.operations %}
@@ -374,6 +381,8 @@
             </footer>
           </form>
         {% endfor %}
+      {% elif r.previously_seen %}
+        <p>Les actions seront disponibles quand EDOF aura renvoyé cette fiche.</p>
       {% elif not view.online %}
         <p>La connexion est en attente. <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Accéder à Intégrale EDOF ↗</a></p>
       {% elif view.busy %}

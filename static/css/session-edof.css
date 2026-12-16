@@ -1,7 +1,14 @@
 .session-card [data-ed-card] { position:relative; z-index:1 }
 .ed-panel .cn-symbol { background:#134c4b; color:#d5f3ea }
 .ed-panel .cn-symbol .icon { width:24px; height:24px }
-.ed-panel .cn-dates a { margin-left:auto }
+.ed-tools, .ed-families, .ed-order { display:flex; align-items:center; flex-wrap:wrap; gap:7px }
+.ed-tools { border-top:1px solid var(--line); padding:12px 18px; justify-content:space-between; gap:10px 18px }
+.ed-family, .ed-order select { border:1px solid #bdcfce; background:white; color:#244b4a; padding:7px 14px; min-height:40px; font-size:.94rem; font-weight:650 }
+.ed-family { border-radius:22px }
+.ed-family[aria-pressed=true] { background:#134c4b; border-color:#134c4b; color:white }
+.ed-family[aria-pressed=false]:hover { background:#ecf6f5; border-color:#578d87 }
+.ed-order { color:var(--muted); font-weight:600 }
+.ed-order select { padding:6px 9px; border-radius:9px }
 .ed-connection { display:inline-flex; align-items:center; gap:7px; color:#576574; font-weight:650 }
 .ed-connection::before { content:""; width:8px; height:8px; border-radius:50%; background:#93a0aa }
 .ed-connection.is-live { color:#136550 }
@@ -69,8 +76,10 @@
   .ed-policy .ed-manage { margin:0 }
   .ed-actions button { min-height:40px }
   .ed-log { grid-template-columns:1fr; gap:4px }
-  .ed-panel .cn-dates a { margin:0 }
-  .ed-panel .cn-dates .ed-connection { justify-content:flex-start }
+  .ed-tools { padding:12px }
+  .ed-family { padding-inline:11px }
+  .ed-order { width:100% }
+  .ed-order select { flex:auto }
   .ed-panel .cn-manual [role=status] { flex-basis:100% }
   .ed-panel #ed-head { width:100%; display:grid; grid-template-columns:repeat(2,1fr) }
   .ed-panel #ed-head > .cn-toggle:last-child:nth-child(odd) { grid-column:1 / -1 }

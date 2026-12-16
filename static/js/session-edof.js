@@ -9,6 +9,7 @@
   const linkedRow = () => location.hash.startsWith('#edof-');
   let timer, loading = false, sending = false, expanded = location.hash === '#edof' || linkedRow(), history = false;
   let scrollToRow = linkedRow();
+  let family = '', order = 'date';
   const templates = new Map();
 
   // A service restart may interrupt a read. Retry only the local status GET,
@@ -28,17 +29,52 @@
     destination.hidden = !msg;
   }
 
+  // Only filter the EDOF table. The schedule, session cards and global
+  // catalogue actions always keep their original scope.
+  function applySelection() {
+    const summaries = Array.from(body.querySelectorAll('template[data-ed-head]'));
+    if (!summaries.length) return;
+    const summary = summaries.find(t => t.dataset.edHead === family) || summaries[0];
+    family = summary.dataset.edHead;
+    head.replaceChildren(summary.content.cloneNode(true));
+    for (const button of body.querySelectorAll('[data-ed-course]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.edCourse === family));
+    }
+    const sort = body.querySelector('[data-ed-sort]');
+    if (sort) sort.value = order;
+    for (const group of body.querySelectorAll('tbody[data-ed-period]')) {
+      const rows = Array.from(group.querySelectorAll('[data-ed-family]'));
+      rows.sort((a, b) => {
+        const byFamily = order === 'formation' && a.dataset.edFamily.localeCompare(b.dataset.edFamily, 'fr');
+        return byFamily || Number(a.dataset.edIndex) - Number(b.dataset.edIndex);
+      });
+      let total = 0;
+      for (const row of rows) {
+        row.hidden = !!family && row.dataset.edFamily !== family;
+        if (!row.hidden) total++;
+      }
+      group.append(...rows);
+      group.hidden = !total;
+      group.querySelector('.ed-period th').textContent = group.dataset.edPeriod + ' · ' + total + ' parcours';
+    }
+  }
+
   function showDetails() {
     const detail = body.querySelector('#ed-detail');
     if (!detail) return;
     detail.hidden = !expanded;
+    // Reveal a direct link even if a different formation was selected.
+    const row = linkedRow() && document.getElementById(location.hash.slice(1));
+    if (scrollToRow && row && detail.contains(row) && row.hidden) {
+      family = '';
+      applySelection();
+    }
     const toggle = head.querySelector('[data-ed-toggle]');
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.textContent = expanded ? 'Réduire ↑' : 'Voir le détail ↓';
     }
     // The target may arrive after the browser has resolved the URL fragment.
-    const row = linkedRow() && document.getElementById(location.hash.slice(1));
     detail.querySelector('.ed-selected')?.classList.remove('ed-selected');
     if (row && detail.contains(row)) {
       row.classList.add('ed-selected');
@@ -57,8 +93,9 @@
 
   function display(result) {
     // All markup is rendered and escaped by the same-origin Jinja template.
+    const active = document.activeElement;
     body.innerHTML = result.html;
-    head.replaceChildren(body.querySelector('[data-ed-head]').content.cloneNode(true));
+    applySelection();
     templates.clear();
     for (const template of body.querySelectorAll('[data-ed-modal]')) {
       templates.set(template.dataset.edModal, template);
@@ -70,6 +107,11 @@
       if (template) card.replaceChildren(template.content.cloneNode(true));
     }
     showDetails();
+    if (active.hasAttribute('data-ed-course')) {
+      Array.from(body.querySelectorAll('[data-ed-course]')).find(b => b.dataset.edCourse === active.dataset.edCourse)?.focus({preventScroll:true});
+    } else if (active.hasAttribute('data-ed-sort')) {
+      body.querySelector('[data-ed-sort]')?.focus({preventScroll:true});
+    }
     scheduleRead(result.busy ? 6000 : 60000);
   }
 
@@ -150,9 +192,22 @@
     }
   }
 
+  body.addEventListener('change', event => {
+    if (!event.target.matches('[data-ed-sort]')) return;
+    order = event.target.value;
+    expanded = true;
+    applySelection();
+    showDetails();
+  });
   document.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button || sending) return;
+    if (button.hasAttribute('data-ed-course')) {
+      family = button.dataset.edCourse;
+      expanded = true;
+      applySelection();
+      showDetails();
+    }
     if (button.hasAttribute('data-ed-reload')) refresh();
     if (button.hasAttribute('data-ed-toggle')) { expanded = !expanded; showDetails(); }
     if (button.hasAttribute('data-ed-history')) { history = !history; showDetails(); }

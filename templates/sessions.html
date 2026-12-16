@@ -9,12 +9,12 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-dialogs.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/session-distribution.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/sessions.css', v='suivi-global-20261215') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='suivi-global-20261215') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-cnaps.css', v='horaires-20261216') }}">
   <script defer src="{{ url_for('static', filename='js/sessions.js', v='suivi-global-20261215') }}"></script>
-  <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='suivi-global-20261215') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/session-cnaps.js', v='horaires-20261216') }}"></script>
   {% if edof_access %}
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='suivi-global-20261215') }}">
-  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='suivi-global-20261215') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/session-edof.css', v='horaires-20261216') }}">
+  <script defer src="{{ url_for('static', filename='js/session-edof.js', v='horaires-20261216') }}"></script>
   {% endif %}
   <script defer src="{{ url_for('static', filename='js/session-distribution.js') }}"></script>
 </head>
@@ -95,11 +95,9 @@
       <div class="cn-top">
         <div class="cn-wrap">
           <span class="cn-symbol" aria-hidden="true">{{ icon('calendar') }}</span>
-          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · Toutes formations · Suivi des parcours à venir</small></div>
+          <div><h2>Intégrale EDOF</h2><small>Catalogue CPF · <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Ouvrir Intégrale EDOF ↗</a></small></div>
         </div>
-        <div class="cn-wrap" id="ed-head">
-          <a href="https://gestionstagiaires-r5no.onrender.com/admin/integrale-edof" class="cn-ref" target="_blank" rel="noopener noreferrer">Connexion EDOF ↗</a>
-        </div>
+        <div class="cn-wrap" id="ed-head" aria-live="polite"></div>
       </div>
       <div id="ed-content"><div class="cn-dates" role="status">Recherche du dernier contrôle…</div></div>
       <p class="cn-note" id="ed-feedback" role="status" hidden></p>

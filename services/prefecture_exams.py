@@ -105,12 +105,19 @@ def overview(services, sessions):
     cards, rows = {}, []
     for training in sessions:
         item = describe(services, training, today)
-        if item and item["active"]:
-            cards[item["sid"]] = item
-            rows.append(item)
+        # An exam can fall after the final day of class. Keep the declaration
+        # on file, but omit finished courses from this panel and its totals.
+        if not item or not item["active"]:
+            continue
+        end = services.session_input_date(training.get("date_fin"))
+        if end and end < today.isoformat():
+            continue
+        cards[item["sid"]] = item
+        rows.append(item)
     rows.sort(key=lambda i: (i["exam"] or "9999", i["sid"]))
     pending = [row for row in rows if not row["declared"]]
     return dict(cards=cards, rows=rows, declared=len(rows)-len(pending), pending=len(pending),
+                last_sent=max((r["sent_on"] for r in rows if r["sent_on"]), default=""),
                 overdue=sum((r["remaining"] or 0) < 0 for r in pending),
                 nearest=next((r for r in pending if r["due"]), None), today=today.isoformat())
 

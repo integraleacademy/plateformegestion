@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
 
-from services import cnaps_runs
+from services import cnaps_runs, sync_timing
 
 PARIS = ZoneInfo("Europe/Paris")
 KINDS = ("APS", "A3P")
@@ -114,7 +114,7 @@ def _part(source, rec, key, withdrawn):
                 remote=remote, checked=rec.get("checked"), sent=rec.get("sent"))
 
 
-def _summary(rows, state, today):
+def _summary(rows, state, today, archived=()):
     records = state.get("records", {})
     visible, cards = [], {}
     for sid in sorted(rows.keys() | records.keys()):
@@ -132,8 +132,10 @@ def _summary(rows, state, today):
                       start=start, end=row["F"]["fin"], F=training, E=exam, ok=matched,
                       withdrawn=withdrawn)
         cards[sid] = result
-        # A tracked session stays visible until its exam, including an exam
-        # still in the future after a cancellation or a move to an earlier date.
+        # A later exam or remote date must not revive a finished course.
+        # Preserve its card, references and ledger for the session archive.
+        if sid in archived or (result["end"] and result["end"] < today):
+            continue
         if max(start, result["end"], exam["planned"], training["remote"], exam["remote"]) >= today:
             visible.append(result)
     visible.sort(key=lambda r: (r["start"], r["sid"]))
@@ -155,9 +157,11 @@ def overview(services, sessions):
     try:
         version, state = _load(services)
         now = _now()
-        data = _summary(_source(services, sessions), state, now.date().isoformat())
+        data = _summary(_source(services, sessions), state, now.date().isoformat(),
+                        archived={s.get("id") for s in sessions if s.get("archived")})
+        run = cnaps_runs.status(_path(services), state, now)
         return dict(data, initialized=bool(version), can_report=_can_report(services),
-                    run=cnaps_runs.status(_path(services), state, now))
+                    run=run, next_sync=sync_timing.cnaps_window(now, run))
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
         current_app.logger.exception("Suivi CNAPS indisponible")
         return {"unavailable": True, "cards": {}}

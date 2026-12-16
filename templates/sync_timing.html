@@ -1,0 +1,19 @@
+{% macro timing(label, value, tone='neutral', icon='clock') -%}
+  <div class="sync-time sync-time--{{ tone }}">
+    <span class="sync-time__label">
+      <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='img/sessions-icons.svg') }}#{{ icon }}"></use></svg>
+      {{ label }}
+    </span>
+    <strong>{{ value }}</strong>
+    {% if caller is defined %}<span class="sync-time__note">{{ caller() }}</span>{% endif %}
+  </div>
+{%- endmacro %}
+
+{% macro next_run(slot, edof=false) -%}
+  {% set when = ('Dès la connexion' if edof else 'Passage attendu') if slot.waiting else slot.relative ~ ' ' ~ slot.time %}
+  {% call timing('Prochaine synchronisation', when, 'waiting' if slot.waiting else 'next', 'calendar') %}
+    <time datetime="{{ slot.day }}">{{ slot.day|datefr }}</time> ·
+    {% if slot.waiting %}{{ 'Jusqu’à 19 h' if edof else 'Prévu vers 17 h' }}
+    {% else %}{{ 'À la connexion EDOF' if edof else 'Heure de Paris' }}{% endif %}
+  {% endcall %}
+{%- endmacro %}

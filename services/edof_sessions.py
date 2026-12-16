@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, jsonify, render_template, request, session
 import requests
 
-from services import session_catalogue, edof_daily, edof_recovery
+from services import session_catalogue, edof_daily, edof_recovery, sync_timing
 
 PARIS = ZoneInfo("Europe/Paris")
 BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
@@ -380,21 +380,28 @@ def register(app, services):
                 response = jsonify(submit(request.form))
             else:
                 _, view, records = current_view(services)
-                # The planning filters never restrict the catalogue. Only upcoming
-                # sessions are in scope for the daily sync. Keep the others visible.
-                today = datetime.now(PARIS).date()
+                # Filter only the presentation, after matching against the full
+                # catalogue. Never narrow daily processing to the selected course.
+                now = datetime.now(PARIS)
+                today = now.date()
                 periods = {
                     record["id"]: services.session_dashboard_status(record,
                         services.parse_date(record.get("date_debut")),
                         services.parse_date(record.get("date_fin")), today)
                     for record in records if record.get("id")
                 }
-                groups = {"a-venir": [], "incomplet": [], "en-cours": [], "terminees": []}
-                rows = sorted(view["items_by_slot"].values(), key=lambda row: (row["start"],row["label"]))
+                groups = {"a-venir": [], "incomplet": [], "en-cours": []}
+                rows = sorted((r for r in view["items_by_slot"].values() if periods[r["sid"]] in groups),
+                              key=lambda row: (row["start"], row["label"]))
                 for row in rows:
+                    row["family"] = row["label"].removesuffix(" + SST")
                     groups[periods[row["sid"]]].append(row)
+                families = sorted({row["family"] for row in rows}, key=lambda name: (name != "APS", name))
+                checked_rows = [r for r in groups["a-venir"] if not r["excluded"]]
+                all_ok = bool(checked_rows) and all(r["tone"] == "ok" for r in checked_rows)
                 response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
-                    groups=groups, upcoming=groups["a-venir"],
+                    groups=groups, upcoming=groups["a-venir"], families=families, all_ok=all_ok,
+                    next_sync=sync_timing.edof_window(now, view["daily_check"]),
                     cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,
                     stamp=lambda t:datetime.fromtimestamp(t,PARIS).strftime("%d/%m/%Y à %H h %M") if t else "En attente"))
         except (Unavailable, sqlite3.Error, OSError) as exc:

@@ -11,6 +11,23 @@
 .cn-panel small, .cn-card small { display:block; font-size:.86rem; font-weight:500; color:var(--muted); margin-top:3px }
 .cn-dates { border-top:1px solid #e6ecf0; padding:11px 18px; color:var(--muted); gap:8px 26px; font-variant-numeric:tabular-nums }
 .cn-dates strong { display:inline-block; font-weight:670; color:var(--ink); margin-left:3px }
+.sync-times { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:0 18px 14px }
+.sync-time {
+  display:grid; align-content:start; gap:3px; min-width:0; padding:12px 15px;
+  background:#f3f5f8; color:#40566a; border:1px solid #dfe6ed; border-radius:11px;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere; line-height:1.35;
+}
+.sync-time--success { background:#e6f7ee; color:#07563e; border-color:#bce6d1 }
+.sync-time--next { background:#eaf2ff; color:#1b4889; border-color:#c8dcf9 }
+.sync-time--waiting { background:#fff4db; color:#83430b; border-color:#f5d490 }
+.sync-time--late { background:#fff0f1; color:#9f2538; border-color:#f7c4cc }
+.sync-time__label { display:flex; gap:7px; align-items:center; font-weight:680; font-size:.92rem }
+.sync-time__label .icon { width:17px; height:17px; stroke-width:2 }
+.sync-time strong { font-size:clamp(1.13rem,1rem + .32vw,1.4rem); letter-spacing:-.025em; font-weight:750 }
+.sync-time__note { font-size:.87rem; font-weight:500 }
+.pf-times { display:flex; flex-wrap:wrap; align-items:center }
+.pf-times > .sync-time, .pf-next { flex:1 1 270px; max-width:540px }
+.pf-next:hover .sync-time { box-shadow:inset 0 0 0 1px currentColor }
 .cn-all, .cn-new { color:#214b73; background:#edf3fb }
 .cn-ok { color:#106349; background:#e4f6ed }
 .cn-warn, .cn-note { color:#84470d; background:#fff3d9 }
@@ -46,6 +63,9 @@ a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
 .cn-form h1, .cn-form p, .cn-form form { margin:16px 0 }
 .cn-form textarea { display:block; width:100%; padding:12px; margin:8px 0 16px; border:1px solid #7e94a5; border-radius:9px; resize:vertical; font:14px/1.5 monospace }
 @media (max-width:810px) {
+  .sync-times { grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 12px 12px; gap:8px }
+  .sync-time { padding:10px 12px }
+  .sync-times > .sync-time:nth-child(3) { grid-column:1 / -1 }
   .cn-top { padding:12px }
   .cn-top .cn-stats { display:grid; grid-template-columns:1fr 1fr; width:100% }
   .cn-stat, .cn-toggle { padding:7px; font-size:.84rem; justify-content:center }
@@ -60,7 +80,6 @@ a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
 }
 .cn-ref .icon { width:13px; height:13px; vertical-align:-1px }
 .pf-panel .cn-symbol { background:#294863; color:#fff }
-.pf-next:hover { background:#f6f9fc }
 .pf-panel tr { scroll-margin-top:16px }
 .pf-panel .pf-edit { padding:0; border:0 }
 .pf-edit summary { display:inline-block; background:#edf3fb; color:#214b73; padding:8px 13px; border-radius:9px; font-size:.9rem }
@@ -75,7 +94,9 @@ a.cn-note:hover, .cn-ref:hover { text-decoration:underline }
 .cn-manual .primary:disabled { background:#e9eef2; color:#4b6170; border:1px solid #d4dfe8; cursor:not-allowed }
 .cn-manual [role=status] { flex:1 1 260px }
 @media(max-width:600px) {
+  .sync-times { grid-template-columns:minmax(0,1fr) }
+  .sync-time { gap:2px }
+  .sync-time__label, .sync-time__note { font-size:.88rem }
   .cn-manual { padding:2px 12px 12px }
   .cn-manual form, .cn-manual button { width:100% }
 }
-.pf-next .cn-badge { justify-self:start; justify-content:start }

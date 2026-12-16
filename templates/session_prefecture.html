@@ -1,3 +1,4 @@
+{% from 'sync_timing.html' import timing %}
 {% macro link(view) -%}
   {{ url_for('sessions_home', formation=formation or none, statut=status, prefecture=view or none, _anchor='prefecture') }}
 {%- endmacro %}
@@ -35,7 +36,7 @@
     <div class="cn-top">
       <div class="cn-wrap">
         <span class="cn-symbol" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-6 10 6H2ZM5 12v5m5-5v5m4-5v5m5-5v5M2 21h20"/></svg></span>
-        <div><h2 id="prefecture-title">Déclarations en préfecture</h2><small>Examens SSIAP 1, 2 et 3 · Parcours AFC compris · Au moins 2 mois avant l’examen</small></div>
+        <div><h2 id="prefecture-title">Déclarations en préfecture</h2><small>Suivi manuel · SSIAP 1, 2 et 3, AFC compris · Au moins 2 mois avant l’examen</small></div>
       </div>
       <div class="cn-wrap cn-stats">
         {% for n,label,tone in [(data.rows|length,'examens' if data.rows|length != 1 else 'examen','all'),(data.declared,'déclarés' if data.declared != 1 else 'déclaré','ok'),(data.pending,'à déclarer','bad' if data.overdue else 'warn')] %}
@@ -44,14 +45,22 @@
         <a class="cn-toggle" href="{{ link('' if expanded else 'tous') }}">{{ 'Réduire ↑' if expanded else 'Voir le détail ↓' }}</a>
       </div>
     </div>
-    {% if data.nearest %}
-      {% set next = data.nearest %}
-      <a class="cn-dates pf-next" href="{{ link('tous') }}-{{ next.sid }}">
-        <span>{{ 'Première échéance dépassée' if data.overdue else 'Prochaine échéance' }} <strong>{{ next.due|datefr }}</strong></span>
-        <span>{{ next.level }} · Examen du {{ next.exam|datefr }}</span>
-        <span class="cn-badge cn-{{ next.tone }}">{{ next.detail }}</span>
-        {% if data.overdue %}<strong>{{ data.overdue }} en retard</strong>{% endif %}
-      </a>
+    {% if data.nearest or data.last_sent %}
+      <div class="sync-times pf-times">
+        {% if data.last_sent %}
+          {% call timing('Dernier envoi renseigné', data.last_sent|datefr, 'success', 'check') %}Sessions en cours et à venir{% endcall %}
+        {% endif %}
+        {% if data.nearest %}
+          {% set next = data.nearest %}
+          <a class="pf-next" href="{{ link('tous') }}-{{ next.sid }}">
+            {% call timing('Première échéance dépassée' if data.overdue else 'Prochaine échéance',
+                           next.due|datefr, 'late' if data.overdue else ('waiting' if next.tone == 'warn' else 'next'), 'calendar') %}
+              {{ next.level }} · Examen du {{ next.exam|datefr }} · {{ next.detail }} →
+            {% endcall %}
+          </a>
+        {% endif %}
+        {% if data.overdue %}<span class="cn-badge cn-bad">{{ data.overdue }} en retard</span>{% endif %}
+      </div>
     {% endif %}
     {% if expanded %}
       <div class="cn-body">

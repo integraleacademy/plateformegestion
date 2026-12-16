@@ -1,5 +1,6 @@
+{% from 'sync_timing.html' import timing, next_run %}
 {% macro stamp(value, fallback='—') -%}
-  {%- if value -%}<time datetime="{{ value }}">{{ value[:10]|datefr }}{% if value|length > 10 %} à {{ value[11:16] }}{% endif %}</time>{%- else -%}{{ fallback }}{%- endif -%}
+  {%- if value -%}<time datetime="{{ value }}">{{ value[:10]|datefr }}{% if value|length > 10 %} à {{ value[11:16]|replace(':', ' h ') }}{% endif %}</time>{%- else -%}{{ fallback }}{%- endif -%}
 {%- endmacro %}
 
 {% macro link(view, anchor='cnaps') -%}
@@ -46,11 +47,11 @@
 {% macro cnaps_panel(data) %}
   {% set expanded = request.args.get('cnaps') in ('toutes', 'synchronisees', 'a-traiter') %}
   {% set view = 'toutes' if expanded else '' %}
-  <section class="cn-panel" id="cnaps" aria-labelledby="cn-heading">
+  <section class="cn-panel" id="cnaps" aria-labelledby="cn-heading"{% if data.next_sync %} data-refresh-at="{{ data.next_sync.refresh_at }}" data-day="{{ data.run.today }}"{% endif %}>
     <div class="cn-top">
       <div class="cn-wrap">
         <span class="cn-symbol" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6"/></svg></span>
-        <div><h2 id="cn-heading">Synchronisation CNAPS</h2><small>APS et A3P · Puget-sur-Argens · Sessions à venir et examens en attente</small></div>
+        <div><h2 id="cn-heading">Synchronisation CNAPS</h2><small>APS et A3P · Puget-sur-Argens · Sessions en cours et à venir</small></div>
       </div>
       {% if not data.unavailable %}
         <div class="cn-wrap cn-stats">
@@ -64,11 +65,19 @@
     {% if data.unavailable %}
       <p class="cn-note" role="alert">Suivi temporairement indisponible. Les statuts CNAPS ne peuvent pas être vérifiés.</p>
     {% else %}
-      <div class="cn-dates">
-        <span>Dernière synchronisation <strong>{{ stamp(data.sent, 'Aucun envoi confirmé') }}</strong></span>
-        <span>Dernier contrôle CNAPS <strong>{{ stamp(data.checked, 'En attente') }}</strong></span>
-        <span>Dernier passage automatique <strong>{{ stamp(data.last, 'Pas encore exécuté') }}</strong></span>
-        {% if data.manual %}<span>Dernier passage manuel <strong>{{ stamp(data.manual) }}</strong></span>{% endif %}
+      {% set last = data.log[0] if data.log else none %}
+      {% set failed = last and last.result in ('erreur','partiel') %}
+      <div class="sync-times" role="group" aria-label="Horaires CNAPS, heure de Paris">
+        {% call timing('Dernière tentative' if failed else 'Dernière synchronisation',
+                       stamp(last.at, 'En attente') if last else 'En attente',
+                       'waiting' if failed or data.stale else ('success' if last else 'neutral')) %}
+          {% if last %}{% if last.mode != 'initial' %}{{ 'Manuelle' if last.mode == 'manual' else 'Automatique' }} · {% endif %}{{ last.title }}
+          {% else %}Aucun relevé enregistré{% endif %}
+        {% endcall %}
+        {{ next_run(data.next_sync) }}
+        {% call timing('Dernier envoi confirmé', stamp(data.sent, 'Aucun envoi confirmé'), 'neutral', 'check') %}
+          Dernier contrôle des fiches · {{ stamp(data.checked, 'En attente') }}
+        {% endcall %}
       </div>
       {% if data.can_report and data.initialized %}
         {% set run = data.run %}
@@ -91,12 +100,14 @@
             {% elif run.job.status == 'send_failed' %}<strong>Transmission non confirmée.</strong> Vous pouvez relancer la demande.
             {% elif run.retryable %}<strong>Demande non prise en charge depuis {{ run.job.requested[11:16] }}.</strong> Vous pouvez la remplacer.
             {% elif run.job %}<strong>Demande envoyée à {{ run.job.requested[11:16] }}.</strong> En attente de prise en charge. Le suivi s’actualise automatiquement.
-            {% else %}Lancement manuel à tout moment. Le passage automatique reste prévu une fois par jour vers 17 h.{% endif %}
+            {% elif data.manual %}Dernier passage manuel · {{ stamp(data.manual) }}
+            {% else %}Le passage automatique est maintenu après un lancement manuel.{% endif %}
           </span>
           {% if run.job %}<a class="cn-ref" href="{{ link(view) }}">Actualiser le suivi</a>{% endif %}
         </div>
       {% endif %}
       {% if not data.initialized %}<p class="cn-note">En attente du premier relevé. Les déclarations restent à vérifier.</p>
+      {% elif data.next_sync.missing %}<p class="cn-note" role="status">Le bilan automatique du jour n’a pas encore été reçu.</p>
       {% elif data.stale %}<p class="cn-note" role="status">Aucun relevé récent. Les statuts reflètent le dernier contrôle connu.</p>{% endif %}
       {% if data.log and data.log[0].result in ('erreur','partiel') %}<p class="cn-note">{{ data.log[0].title }} · {{ data.log[0].detail }}. Les dernières confirmations sont conservées.</p>{% endif %}
       {% if data.initialized and data.todo == 1 and not expanded %}
@@ -122,7 +133,7 @@
               </tbody>
             </table>
           </div>
-          <p class="cn-legend">Une session est synchronisée quand les dates de début et d’examen correspondent au dernier relevé et qu’aucun changement suivi ne reste à traiter. Les fins et périodes viennent du planning. La date de synchronisation correspond au dernier envoi confirmé.</p>
+          <p class="cn-legend">Une session est synchronisée quand les dates de début et d’examen correspondent au dernier relevé et qu’aucun changement suivi ne reste à traiter. Un passage sans modification conserve la date du dernier envoi confirmé.</p>
           {% if data.isolated %}
             <details><summary>{{ data.isolated|length }} examen{{ 's' if data.isolated|length > 1 }} hors des sessions suivies</summary>
               <p>Ces fiches sont conservées à part et ne sont pas comptées dans les écarts.</p>
@@ -130,6 +141,7 @@
             </details>
           {% endif %}
           <details><summary>Historique des contrôles</summary>
+            <div class="cn-log">Dernier passage automatique · {{ stamp(data.last, 'En attente') }}{% if data.manual %} · Dernier passage manuel · {{ stamp(data.manual) }}{% endif %}</div>
             {% for entry in data.log %}<div class="cn-log"><strong>{{ stamp(entry.at) }}</strong>{% if entry.result != 'initial' %} · {{ 'Manuel' if entry.mode == 'manual' else 'Automatique' }}{% endif %} · {{ entry.title }}{% if entry.detail %} · {{ entry.detail }}{% endif %} · {{ entry.checked }} fiche{{ 's' if entry.checked != 1 }} contrôlée{{ 's' if entry.checked != 1 }} · {{ entry.sent }} envoi{{ 's' if entry.sent != 1 }} confirmé{{ 's' if entry.sent != 1 }}</div>{% else %}<p>En attente du premier relevé.</p>{% endfor %}
             {% if data.can_report %}<a class="cn-ref" href="{{ url_for('cnaps_report') }}">Consigner un relevé</a>{% endif %}
           </details>

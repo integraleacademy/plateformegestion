@@ -135,6 +135,21 @@ class TrackingTests(unittest.TestCase):
         data = self.summary()["cards"]["demo"]
         self.assertEqual((data["withdrawn"], data["exists"], data["F"]["ref"]), (True, False, "101"))
 
+    def test_end_of_training_controls_display_even_with_later_exam_and_remote_dates(self):
+        self.assertEqual(self.send(), 303)
+        self.training["date_debut"] = "2030-12-30"
+        self.training["date_fin"] = "2031-01-01"
+        self.assertEqual(self.summary()["todo"], 1)
+        self.now = self.now.replace(day=2)
+        data = self.summary()
+        self.assertEqual((data["rows"], data["todo"], data["ok"]), ([], 0, 0))
+        self.assertEqual(data["cards"]["demo"]["E"]["ref"], "102")
+        self.training.update(archived=True, date_fin="2031-02-20")
+        with self.app.test_request_context(), patch.object(tracking, "_now", return_value=self.now):
+            overview = tracking.overview(self.services, self.items)
+        self.assertEqual(overview["rows"], [])
+        self.assertEqual(overview["cards"]["demo"]["F"]["ref"], "101")
+
     def test_access_csrf_and_stale_calendar(self):
         self.assertEqual(self.client.get(self.route).status_code, 200)
         self.assertEqual(self.send(csrf="wrong"), 403)

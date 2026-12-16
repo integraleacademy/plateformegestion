@@ -64,3 +64,14 @@ class ExamTrackingTests(unittest.TestCase):
         rows = [self.item,dict(self.item,id="archived",archived=True), dict(self.item,id="other",formation="APS"),
                 dict(self.item,id="past",date_exam="2029-03-01")]
         self.assertEqual(pf.overview(self.s, rows)["overdue"], 1)
+
+    def test_past_end_excluded_from_deadlines_totals_and_last_sent(self):
+        past = dict(self.item, id="ended", date_fin="2030-12-13", date_exam="2031-01-01")
+        current = dict(self.item, date_fin="2030-12-14")
+        result = pf.overview(self.s, [past, current])
+        self.assertEqual((result["pending"], result["overdue"], result["nearest"]["sid"]), (1, 0, "sample"))
+        for item, sent in ((past, "2030-12-13"), (current, "2030-12-08")):
+            pf.record(self.s, item, "declare", pf.describe(self.s, item, self.now.date())["revision"], sent)
+        result = pf.overview(self.s, [past, current])
+        self.assertEqual((result["declared"], result["last_sent"]), (1, "2030-12-08"))
+        self.assertIsNone(result["nearest"])

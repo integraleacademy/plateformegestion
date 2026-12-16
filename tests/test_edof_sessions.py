@@ -120,7 +120,7 @@ def test_render_and_isolation(site):
     assert client.post("/sessions/edof",data={"csrf":"valid","operation":"check"}).status_code==403
 
 
-def test_edof_shows_all_courses_and_periods_independently_of_planning(site):
+def test_edof_filters_live_courses_independently_of_planning(site):
     client, data, records, issued = site
     records.extend([local("aps", formation="APS"), local("apr", formation="A3P"),
                     local("desp", formation="DIRIGEANT"),
@@ -131,20 +131,42 @@ def test_edof_shows_all_courses_and_periods_independently_of_planning(site):
     panel = unescape(re.search(r'id="edof"[^>]+data-url="([^"]+)"', page)[1])
     assert panel == "/sessions/edof"
     html = client.get(panel).json["html"]
-    assert 'data-ed-family' not in html and 'data-ed-filter' not in html
+    assert re.findall('data-ed-course="([^"]*)"', html) == ["", "APS", "A3P", "DESP", "SSIAP 1"]
+    assert 'data-ed-sort' in html and html.count('data-ed-family="SSIAP 1"') == 2
+    assert 'data-ed-family="DESP"' in html
     assert 'data-ed-toggle' in html and 'cn-stat cn-ok' in html
-    assert 'À venir · 5 parcours' in html and 'En cours · 1 parcours' in html and 'Terminées · 1 parcours' in html
+    assert 'À venir · 5 parcours' in html and 'En cours · 1 parcours' in html
+    assert 'Terminées' not in html and 'past.base' not in html and 'data-ed-source="past"' not in html
     # One mapped SSIAP variant has closed registrations. Only one of the five is OK.
     assert '<strong>5</strong> à venir' in html and '<strong>4</strong> à vérifier' in html
-    assert html.count('data-ed-tone=') == 7
-    for sid in ("aps","apr","desp","demo","now","past"):
+    assert html.count('data-ed-tone=') == 6
+    for sid in ("aps","apr","desp","demo","now"):
         assert f'data-ed-source="{sid}"' in html
     for query in ("?formation=APS&statut=en-cours","?statut=terminees","?formation=SSIAP&statut=a-venir"):
         legacy = client.get(panel + query).json["html"]
-        assert legacy.count('data-ed-tone=') == 7 and 'À venir · 5 parcours' in legacy
+        assert legacy.count('data-ed-tone=') == 6 and 'À venir · 5 parcours' in legacy
     data.update(checked=None, history=[], rows=[])
     header = client.get(panel).json["html"].split("</template>",1)[0]
     assert 'cn-stat cn-ok' not in header and 'à vérifier' not in header and 'En attente du premier contrôle' in header
+    assert not issued
+
+
+def test_finished_courses_do_not_produce_controls_even_if_exam_is_later(site):
+    client, data, records, issued = site
+    today = edof.datetime.now(edof.PARIS).date()
+    records[:] = [local("ended", formation="APS", date_debut="2020-01-01",
+                        date_fin=(today - timedelta(days=1)).strftime("%d/%m/%Y")),
+                  local("archived", formation="A3P", archived=True)]
+    html = client.get("/sessions/edof").json["html"]
+    assert "Aucun parcours EDOF à afficher" in html and 'data-ed-course' not in html
+    assert 'data-ed-source' not in html and 'data-ed-manage="policy"' in html
+    assert 'Prochaine synchronisation' in html and 'Dernière synchronisation' in html
+    records[0]["date_fin"] = today.isoformat()
+    records.append(local("incomplete", formation="A3P", date_debut="", date_fin=""))
+    html = client.get("/sessions/edof").json["html"]
+    assert 'En cours · 1 parcours' in html and 'id="edof-ended.base"' in html
+    assert 'Planning incomplet · 1 parcours' in html and 'id="edof-incomplete.base"' in html
+    assert 'archived.base' not in html and 'data-ed-course="SSIAP 1"' not in html
     assert not issued
 
 

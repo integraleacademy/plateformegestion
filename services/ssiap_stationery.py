@@ -143,7 +143,7 @@ def letter_body(info, fields):
         confirmation,
         (f"Nous vous prions de bien vouloir trouver en pièces-jointes : l’attestation d’engagement {signatory}, "
          "le planning de formation détaillé paraphé par le formateur et signé et tamponné par le centre "
-         "de formation ainsi que les documents du formateur figurant sur l’arrêté préfectoral."),
+         "de formation."),
         ("Dans l’attente de votre retour, nous vous prions d’agréer, Monsieur le Directeur départemental, "
          "l’expression de notre considération distinguée."),
     )

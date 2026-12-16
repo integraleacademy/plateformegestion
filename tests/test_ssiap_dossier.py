@@ -172,7 +172,7 @@ Nombre prévisionnel de candidats : 12 candidats
 Monsieur Camille d’Exemple, titulaire de la qualification SSIAP 3 et exerçant au sein de Carrefour Puget-sur-Argens, participera au jury d’examen en qualité de membre SSIAP 3.
 Notre établissement mettra à la disposition du jury l’ensemble des locaux, équipements, installations techniques et documents nécessaires au bon déroulement des épreuves théoriques et pratiques, conformément à la réglementation applicable aux formations SSIAP.
 Nous vous remercions de bien vouloir nous confirmer la disponibilité et la désignation du représentant du SDIS qui assurera la présidence de ce jury.
-Nous vous prions de bien vouloir trouver en pièces-jointes : l’attestation d’engagement du membre de jury, le planning de formation détaillé paraphé par le formateur et signé et tamponné par le centre de formation ainsi que les documents du formateur figurant sur l’arrêté préfectoral.
+Nous vous prions de bien vouloir trouver en pièces-jointes : l’attestation d’engagement du membre de jury, le planning de formation détaillé paraphé par le formateur et signé et tamponné par le centre de formation.
 Dans l’attente de votre retour, nous vous prions d’agréer, Monsieur le Directeur départemental, l’expression de notre considération distinguée.
 Monsieur Clément VAILLANT
 Directeur général CFA Intégrale Academy – Intégrale Sécurité Formations

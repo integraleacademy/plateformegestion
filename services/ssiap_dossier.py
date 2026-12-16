@@ -14,14 +14,14 @@ from flask import abort, flash, redirect, request, send_file, url_for
 from reportlab.lib.utils import ImageReader
 from werkzeug.utils import secure_filename
 
-from services import ssiap_documents as pdf
+from services import ssiap_documents as pdf, ssiap_stationery as stationery
 from services.session_storage import _locked
 
 DESTINATION = "SDIS DU VAR\nGroupement Prévention\n24 allée de Vaugrenier\nZAC Les Ferrières\n83490 LE MUY"
-ARTWORK = ("trainer_mark", "trainer_full", "juror_mark", "center_head", "juror_head", "juror_foot")
+ARTWORK = ("trainer_full", "juror_mark", "center_head", "juror_head", "juror_foot")
 SCOPE = {"SSIAP", "SSIAP1", "SSIAP2", "SSIAP3"}
-PARTS = {"courrier": "Demande de présidence", "planning": "Planning détaillé",
-         "engagement": "Engagement de présence"}
+PARTS = {"courrier": "Demande de présidence de jury", "planning": "Planning détaillé de la formation",
+         "engagement": "Lettre d’engagement du membre du jury"}
 
 
 def identity(value):
@@ -81,8 +81,8 @@ def store_model(services, today):
                 values[key] = old.get(key, "")
         if not identity(values["trainer"]) or not identity(values["juror"]):
             raise ValueError("Vérifiez les identités des signataires.")
-        if not values.get("trainer_mark") or not values.get("juror_mark"):
-            raise ValueError("Joignez le paraphe du formateur et la signature du membre de jury correspondant aux noms indiqués.")
+        if not values.get("trainer_full") or not values.get("juror_mark"):
+            raise ValueError("Joignez la signature complète du formateur et la signature du membre de jury correspondant aux noms indiqués.")
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
             try:
                 json.dump(values, handle, ensure_ascii=False)
@@ -125,7 +125,7 @@ def session_info(services, tracking, s, profile):
     juror = default if match or not roster else (present[0] if len(present) == 1 else "")
     juror_ok = bool(juror and juror == default and profile.get("juror_mark"))
     trainer_ok = bool(trainer and identity(trainer) == identity(profile.get("trainer"))
-                      and profile.get("trainer_mark") and len(names) <= 1)
+                      and profile.get("trainer_full") and len(names) <= 1)
     problem = ""
     if s.get("cancelled") or s.get("status") == "cancelled":
         problem = "La session est annulée."
@@ -161,7 +161,7 @@ def session_info(services, tracking, s, profile):
                 venue=venue, recipient=DESTINATION, today=today, trainer=trainer, juror=juror,
                 position=profile.get("position", "") if juror_ok else "", trainer_ok=trainer_ok,
                 juror_ok=juror_ok, manual=manual, generated=generated, problem=problem,
-                version=digest(profile), revision=revision,
+                version=digest(profile), revision=revision, has_full=bool(profile.get("trainer_full")),
                 profile={key: profile.get(key, "") for key in ("trainer", "juror", "position", "updated")})
 
 
@@ -215,7 +215,7 @@ def schedule(services, training, info, profile, signed):
         services.generate_aps_planning_pdf(training, info["trainer"], stream, planning_data=data,
                                            planning_mode="ssiap1", document_profile={"validate": "ssiap1"})
         raw = stream.getvalue()
-    return pdf.planning(raw, info["trainer"], artwork(profile, "trainer_mark") if signed else None,
+    return pdf.planning(raw, info["trainer"],
                         full_signature=artwork(profile, "trainer_full") if signed else None,
                         generated=not info["manual"])
 
@@ -232,12 +232,17 @@ def generate(services, training, info, profile):
     if automatic and ((not juror_signed and kind in ("engagement", "dossier", "download"))
                       or (not trainer_signed and kind in ("planning", "dossier", "download"))):
         raise ValueError("Les signataires ne correspondent pas aux modèles. Choisissez la signature sur papier.")
+    heading = artwork(profile, "center_head")
     docs = []
-    for key, label in PARTS.items():
+    sections = PARTS
+    if fields["role"] == "president":
+        sections = {**PARTS, "courrier": "Confirmation de la présidence du jury",
+                    "engagement": "Lettre d’engagement du président du jury"}
+    for key, label in sections.items():
         if kind in PARTS and key != kind:
             continue
         if key == "courrier":
-            raw = pdf.letter(services, info, fields, artwork(profile, "center_head"))
+            raw = stationery.letter(services, info, fields, heading)
         elif key == "planning":
             raw = schedule(services, training, info, profile, trainer_signed)
         else:
@@ -246,7 +251,8 @@ def generate(services, training, info, profile):
                                  artwork(profile, "juror_foot") if juror_signed else None)
         docs.append((label, raw))
     title = f"Dossier préfecture – {info['level']} – {pdf.french(info['exam'])}"
-    payload = docs[0][1] if len(docs) == 1 else pdf.combine(docs, title)
+    payload = docs[0][1] if len(docs) == 1 else pdf.combine(
+        docs, title, lambda index: stationery.cover(services, info, fields, heading, index))
     prefix = kind if kind in PARTS else "Dossier-prefecture"
     filename = secure_filename(f"{prefix}-{info['level'].replace(' ', '')}-{info['exam']}-{training['id']}.pdf")
     result = send_file(BytesIO(payload), mimetype="application/pdf", download_name=filename,

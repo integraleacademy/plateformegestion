@@ -34,7 +34,7 @@
           <button type="submit" name="part" value="download" formtarget="_self">Télécharger</button>
           <span id="sd-state" class="sd-badge" data-ready="{{ 'yes' if signed else 'no' }}">{{ 'Signatures incluses' if signed else 'À signer sur papier' }}</span>
         </div>
-        <p class="sd-note">Un seul PDF A4 à imprimer. Aucun envoi automatique ni changement du statut de déclaration.</p>
+        <p class="sd-note">Un seul PDF A4 à imprimer, avec une couverture et le sommaire des trois pièces. Aucun envoi automatique ni changement du statut de déclaration.</p>
         <div class="sd-parts">
           {% for key, title, caption in [
              ('courrier', 'Demande de présidence de jury', 'SDIS du Var · Courrier du ' ~ (dossier.today|datefr) ~ ' signé et tamponné par le centre'),
@@ -48,7 +48,7 @@
           {% endfor %}
         </div>
         {% if not signed %}
-          <p class="sd-notice">Les signatures automatiques sont désactivées. Vérifiez le nom du formateur, le jury de la session et les modèles ci-dessous.</p>
+          <p class="sd-notice">{% if not dossier.has_full %}Ajoutez la signature complète du formateur dans « Modèles et signatures SSIAP » pour activer la signature automatique.{% else %}Les signatures automatiques sont désactivées. Vérifiez le nom du formateur, le jury de la session et les modèles ci-dessous.{% endif %}</p>
         {% endif %}
         <details class="sd-options">
           <summary>Personnaliser ce dossier</summary>
@@ -70,13 +70,13 @@
         <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
         <input type="hidden" name="part" value="model">
         <input type="hidden" name="version" value="{{ dossier.version }}">
-        <p class="sd-note">Réglages communs aux sessions SSIAP. Les images sont réservées à la génération des PDF. Les fichiers existants sont conservés si l’identité et la fonction restent identiques.</p>
+        <p class="sd-note">Réglages communs aux sessions SSIAP. Le planning reprend les initiales du formateur en écriture manuscrite sur chaque page, puis sa signature complète en dernière page. Les images sont réservées à la génération des PDF. Les fichiers existants sont conservés si l’identité et la fonction restent identiques.</p>
         <div class="sd-grid">
           <label>Formateur SSIAP<input name="trainer" required maxlength="80" value="{{ dossier.profile.trainer or dossier.trainer }}"></label>
           <label>Membre du jury SSIAP 3<input name="juror" required maxlength="80" value="{{ dossier.profile.juror or dossier.juror }}"></label>
           <label>Fonction du membre et établissement<input name="position" required maxlength="120" value="{{ dossier.profile.position }}"></label>
-          {% for key, title in [('trainer_mark','Paraphe du formateur'), ('trainer_full','Signature complète du formateur (facultative)'), ('juror_mark','Signature du membre avec cachet'), ('center_head','En-tête du centre'), ('juror_head','En-tête du membre'), ('juror_foot','Pied de page du membre')] %}
-            <label>{{ title }}<input type="file" name="{{ key }}" accept="image/png,image/jpeg" {% if not dossier.profile.updated and key in ['trainer_mark','juror_mark'] %}required{% endif %}></label>
+          {% for key, title in [('trainer_full','Signature complète du formateur'), ('juror_mark','Signature du membre avec cachet'), ('center_head','Bandeau du centre (format 2976 × 405)'), ('juror_head','En-tête du membre'), ('juror_foot','Pied de page du membre')] %}
+            <label>{{ title }}<input type="file" name="{{ key }}" accept="image/png,image/jpeg" {% if (key == 'trainer_full' and not dossier.has_full) or (key == 'juror_mark' and not dossier.profile.updated) %}required{% endif %}></label>
           {% endfor %}
         </div>
         <label class="sd-check"><input type="checkbox" name="authorized" value="yes" required>J’ai l’accord des deux signataires pour utiliser ces modèles pour les dossiers SSIAP qui les concernent.</label>

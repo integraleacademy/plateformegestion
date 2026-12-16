@@ -1,5 +1,7 @@
 """Pièces imprimables du dossier SSIAP. Aucune écriture dans le planning d'origine."""
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -9,6 +11,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph
 
@@ -79,76 +83,6 @@ def sheet(title):
 def put_image(c, img, x, y, width, height):
     c.drawImage(img, x, y, width=width, height=height, preserveAspectRatio=True,
                 mask="auto", anchor="c")
-
-
-def letter(services, info, fields, heading=None):
-    level = info["level"]
-    exam = french(info["exam"], True)
-    source = (services.aps_pdf_logo_path(), services.find_center_image("signature", "sign"),
-              services.find_center_image("tampon", "cachet", "stamp"))
-    if not all(source):
-        raise ValueError("Le logo, la signature ou le tampon du centre manque.")
-    f = {k: escape(str(v)) for k, v in fields.items()}
-    member = f["role"] == "member"
-    subject = "Demande de présidence de jury" if member else "Confirmation de la présidence du jury"
-    person = f["juror"]
-    affiliation = " (" + f["position"] + ")" if f["position"] else ""
-    if member:
-        request = ("nous sollicitons la désignation d’un représentant du Service départemental "
-                   "d’incendie et de secours pour assurer la présidence du jury d’examen.")
-        mention = (f"<b>{person}</b>{affiliation} participera à l’examen en qualité de membre du jury SSIAP 3."
-                   if person else "L’engagement du membre du jury titulaire du SSIAP 3 figure en annexe.")
-    else:
-        request = "nous vous demandons de bien vouloir confirmer la présidence du jury d’examen."
-        mention = f"Présidence du jury proposée : <b>{person}</b>{affiliation}."
-    period = f"du {french(info['start'])} au {french(info['end'])}"
-    if info.get("standard") and info["standard"] != info["start"]:
-        period += f", dont le module {level} à partir du {french(info['standard'])}"
-    period += "."
-    for size in (10.5, 10, 9.5, 9):
-        stream, c = sheet(f"{subject} – {level}")
-        if heading:
-            put_image(c, heading, 25, 725, 323, 97)
-        else:
-            put_image(c, source[0], 54, 735, 65, 65)
-            draw(c, 132, 784, "INTÉGRALE SÉCURITÉ FORMATIONS", 10.1, bold=True)
-            for i, line in enumerate(("CFA Intégrale Academy", "54 chemin du Carreou", "83480 Puget-sur-Argens",
-                                      "04 22 47 07 68  •  ecole@integraleacademy.com")):
-                draw(c, 132, 769-i*11, line, 8.7, color=MUTED)
-        rule(c, 723, GOLD, 1.5)
-        recipient = f["recipient"].splitlines()
-        y = 706
-        for i, line in enumerate(recipient):
-            y = paragraph(c, y, f"<b>{line}</b>" if i < 2 else line, 10, 217, WIDTH-271, gap=0)
-        y = min(y-15, 628)
-        draw(c, WIDTH-54, y, "Puget-sur-Argens, le " + french(fields["day"]), 10, right=True)
-        y = paragraph(c, y-18, f"<b>Objet : {subject} – {level} du {french(info['exam'])}</b>", size+.6, gap=15)
-        y = paragraph(c, y, "Madame, Monsieur,", size)
-        y = paragraph(c, y, f"Nous organisons une formation au diplôme de service de sécurité incendie "
-                      f"et d’assistance à personnes de niveau {level[-1]} ({level}) {period} {request[0].upper() + request[1:]}", size)
-        count = int(fields["count"])
-        y = paragraph(c, y, f"<b>Examen :</b> {exam} de {fields['time'].replace(':',' h ')} à {fields['until'].replace(':',' h ')}"
-                      f"<br/><b>Lieu :</b> {f['venue']}<br/><b>Effectif prévisionnel :</b> {count} candidat{'s' if count > 1 else ''}", size)
-        for text in (mention, "Nous mettrons à la disposition du jury les locaux, les équipements, les installations "
-                     "techniques et les documents nécessaires aux épreuves théoriques et pratiques.",
-                     "Vous trouverez ci-joints le planning détaillé de la formation et la lettre d’engagement de présence.",
-                     "Nous vous remercions de bien vouloir nous confirmer la disponibilité du représentant du SDIS.",
-                     "Nous vous prions d’agréer, Madame, Monsieur, l’expression de notre considération distinguée."):
-            y = paragraph(c, y, text, size, gap=9)
-        if y >= 167:
-            break
-    else:
-        raise ValueError("Le courrier dépasse une page. Raccourcissez le destinataire, le lieu ou la fonction du juré.")
-    y = min(y-23, 232)
-    draw(c, 54, y, "Clément VAILLANT", 10.3, bold=True)
-    draw(c, 54, y-14, "Directeur général • CFA Intégrale Academy – Intégrale Sécurité Formations", 9.5)
-    put_image(c, source[2], 54, y-79, 156, 55)
-    put_image(c, source[1], 222, y-79, 102, 55)
-    rule(c, 58)
-    draw(c, 54, 44, "CFA Intégrale Academy – Intégrale Sécurité Formations   •   54 chemin du Carreou   •   83480 Puget-sur-Argens", 8.1, bold=True)
-    draw(c, 54, 31, "SIRET 840 899 884 00026   •   Déclaration d’activité n° 93830600283 auprès du préfet de la région Sud", 8.1, color=MUTED)
-    c.save()
-    return stream.getvalue()
 
 
 def engagement(info, fields, signature=None, heading=None, footer=None):
@@ -225,34 +159,84 @@ def add_a4(writer, source, footer=0):
     return page
 
 
-def planning(raw, trainer, signature=None, *, generated=False, full_signature=None):
+@lru_cache(maxsize=1)
+def register_fonts():
+    folder = Path(__file__).with_name("ssiap_fonts")
+    for name in ("Texte", "Gras", "Titre", "Italique", "Paraphe"):
+        pdfmetrics.registerFont(TTFont("IA" + name, str(folder / (name + ".ttf"))))
+    pdfmetrics.registerFontFamily("IATexte", normal="IATexte", bold="IAGras")
+
+
+def initials(trainer):
+    words = [word[0].upper() for word in trainer.split() if word[0].isalpha()]
+    return "".join(words if len(words) < 3 else (words[0], words[-1]))
+
+
+def final_signature_y(source):
+    # Le récapitulatif interne a une hauteur variable. Se placer après les
+    # mentions légales et au-dessus du pied de page, qui occupe 44 points.
+    positions = []
+
+    def collect(text, cm, tm, font, size):
+        if text.strip() and tm[5] > 44:
+            positions.append(tm[5])
+
+    source.extract_text(visitor_text=collect)
+    return min(310, min(positions, default=0) - 109)
+
+
+def planning(raw, trainer, *, generated=False, full_signature=None):
     pdf = read_pdf(raw)
     writer = PdfWriter()
+    register_fonts()
     for i, source in enumerate(pdf.pages):
-        # Le modèle interne réserve la bande au-dessus des mentions légales.
-        # Réserver une marge distincte sur les plannings issus d'un autre modèle.
-        page = add_a4(writer, source, footer=0 if generated else 58)
-        stream, c = sheet("Visa du formateur")
         last = i == len(pdf.pages)-1
-        label = "Visa du formateur" if last else "Paraphe du formateur"
-        y = 51 if generated else 14
-        draw(c, WIDTH-304, y+20, label, 7.7, bold=True, color=MUTED)
-        paragraph(c, y+17, escape(trainer), 7.5, 150, WIDTH-304, gap=0)
-        mark = full_signature if last and full_signature else signature
-        if mark:
-            put_image(c, mark, WIDTH-138, y, 97, 37)
-        else:
+        stream, c = sheet("Signature du formateur" if last else "Paraphe du formateur")
+        if last:
+            y = final_signature_y(source) if generated else 0
+            # Pour un PDF importé ou une synthèse dense, réserver une bande
+            # séparée plutôt que de couvrir la fin du document.
+            footer = 0 if y >= 52 else 112
+            if footer:
+                y = 20
             c.setStrokeColor(LINE)
-            c.line(WIDTH-138, y, WIDTH-38, y)
+            c.roundRect(36, y, WIDTH-72, 81, 6, stroke=1, fill=0)
+            draw(c, 48, y+56, "Signature du formateur", 9.5, bold=True)
+            paragraph(c, y+47, escape(trainer), 10, 290, 48, gap=0)
+            if full_signature:
+                put_image(c, full_signature, WIDTH-222, y+6, 164, 69)
+        else:
+            footer = 0 if generated else 62
+            y = 52 if generated else 15
+            draw(c, WIDTH-240, y+20, "Paraphe du formateur", 7.7, bold=True, color=MUTED)
+            paragraph(c, y+17, escape(trainer), 7.5, 135, WIDTH-240, gap=0)
+            if full_signature:
+                c.saveState()
+                c.translate(WIDTH-74, y+6)
+                c.rotate(7)
+                c.setFont("IAParaphe", 30)
+                c.setFillColor(colors.HexColor("#18376d"))
+                c.drawCentredString(0, 0, initials(trainer))
+                c.restoreState()
+            else:
+                c.setStrokeColor(LINE)
+                c.line(WIDTH-100, y, WIDTH-38, y)
+        page = add_a4(writer, source, footer=footer)
         c.save()
         page.merge_page(PdfReader(stream).pages[0])
     return finish(writer, "Planning détaillé – " + trainer)
 
 
-def combine(docs, title):
+def combine(docs, title, cover):
     writer = PdfWriter()
-    for label, raw in docs:
-        pdf = read_pdf(raw)
+    sections = [(label, read_pdf(raw)) for label, raw in docs]
+    index, start = [], 2
+    for label, pdf in sections:
+        end = start + len(pdf.pages) - 1
+        index.append((label, start, end))
+        start = end + 1
+    sections.insert(0, ("Couverture", read_pdf(cover(index))))
+    for label, pdf in sections:
         start = len(writer.pages)
         for source in pdf.pages:
             add_a4(writer, source)

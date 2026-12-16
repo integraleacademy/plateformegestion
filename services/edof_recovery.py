@@ -20,7 +20,7 @@ def digest(value):
 
 def candidate(r, catalogue, today, policy):
     """A proposal can reserve a new check, never prove absence on a partial read."""
-    if (r["excluded"] or r["gestion_only"] or not r["city"] or not r["start"] or r["start"]<=today
+    if (r["excluded"] or not r["in_scope"] or r["creation_hold"] or not r["city"] or not r["start"] or r["start"]<=today
             or not r["end"] or r["end"]<=r["start"] or r["course"] not in daily.CODES or policy=="check"):
         return
     target=r["remote"]
@@ -72,7 +72,7 @@ def decorate(db,view,data,now):
         if c and (c["kind"]!="create" or view["create_supported"]):
             proposals.append(dict(row=r,**c))
     view["proposed_batch"]=sorted(proposals,key=lambda x:x["row"]["start"])
-    view["batch_key"]=digest([today,view["policy"],plan_for(view)])
+    view["batch_key"]=digest([today,view["policy"],view["internal"],plan_for(view)])
 
 
 def plan_for(view):
@@ -83,7 +83,8 @@ def schedule(db,view,form):
     now=time.time()
     clock=datetime.fromtimestamp(now,daily.PARIS)
     today=clock.date().isoformat()
-    if form.get("confirmed")!="yes" or view["policy"]!=daily.mode(db):
+    if (form.get("confirmed")!="yes" or view["policy"]!=daily.mode(db)
+            or view["internal"] != daily.internal_mode(db)):
         raise ValueError("Vérifie le réglage avant de confirmer.")
     if form.get("operation")=="cancel_catchup":
         if not db.execute("UPDATE edof_recovery SET cancelled=1 WHERE day=? AND cancelled=0 AND requested=?",
@@ -129,7 +130,7 @@ def scan(services,api,now,data,view):
                 r=view["items_by_slot"].get(slot)
                 actual=candidate(r,data["rows"],day,view["policy"]) if r else None
                 if (actual!=approved or not r or r["automatic"]!=approved["kind"]
-                        or db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?",(slot,)).fetchone()):
+                        or not daily.allowed_at_dispatch(db,r)):
                     done[slot]="skip"
                     continue
                 intent=daily.automatic_intent(r,data["version"])
@@ -137,9 +138,10 @@ def scan(services,api,now,data,view):
                     done[slot]="skip"
                     continue
                 fingerprint=daily.reservation(r,intent)
-                previous=db.execute("""SELECT day FROM edof_auto_requests WHERE fingerprint=?
-                                    OR (slot=? AND day=?)""",(fingerprint,slot,day)).fetchall()
-                if any(d!=day for d, in previous):
+                previous=db.execute("""SELECT day,fingerprint FROM edof_auto_requests
+                                    WHERE fingerprint IN (?,?) OR (slot=? AND day=?)""",
+                                    (fingerprint,daily.reservation(r,intent,intent["key"]),slot,day)).fetchall()
+                if any(d!=day or not fp.startswith("unsent:") for d,fp in previous):
                     done[slot]="skip"
                     continue
                 # A separately confirmed catch-up can follow a previous

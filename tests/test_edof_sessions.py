@@ -680,7 +680,7 @@ def test_uncertain_last_write_retries_only_the_read_and_stops_at_three(site, mon
     assert _claim(issued[-1]).json == {"operation":"check"}
 
 
-@pytest.mark.parametrize("reason",["manual","offline","busy","success","declared_window","rejected","cancelled","other_day"])
+@pytest.mark.parametrize("reason",["offline","busy","success","declared_window","rejected","cancelled","other_day"])
 def test_uncertain_write_readback_respects_other_work_and_rejections(site,monkeypatch,reason):
     client, data, _, issued = site
     assert client.post("/sessions/edof", data=_paris(site)).status_code == 200
@@ -689,7 +689,7 @@ def test_uncertain_write_readback_respects_other_work_and_rejections(site,monkey
         now=now.replace(hour=17,minute=48)
     monkeypatch.setattr(time,"time",lambda:now.timestamp())
     data["history"].insert(0,dict(operation="update",code="catalogue_uncertain",
-        automatic=reason!="manual",at=now.timestamp()-(86400 if reason=="other_day" else 600)))
+        automatic=True,at=now.timestamp()-(86400 if reason=="other_day" else 600)))
     data.update(online=reason!="offline",complete=False)
     if reason in ("busy","success","rejected"):
         code={"busy":"running","success":"catalogue_ready","rejected":"catalogue_rejected"}[reason]
@@ -700,6 +700,60 @@ def test_uncertain_write_readback_respects_other_work_and_rejections(site,monkey
     with edof.connect(host) as db:
         assert not edof.edof_daily.reserve_readback(db,view,now)
     assert not issued
+
+
+@pytest.mark.parametrize("policy", ["check", "dates", "sync"])
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_manual_change_rechecks_without_replaying_or_marking_other_rows_as_errors(site, monkeypatch, policy, operation):
+    client, data, records, issued = site
+    form = _paris(site)
+    if policy != "check":
+        assert client.post("/sessions/edof", data={**form, "policy":policy}).status_code == 200
+    clock = edof.datetime.now(edof.PARIS).replace(hour=10, minute=0)
+    stamp = clock.timestamp()
+    monkeypatch.setattr(time, "time", lambda: stamp)
+    data.update(checked=stamp-100)
+    data["daily_check"]["at"] = stamp-100
+    data["history"][0]["at"] = stamp-100
+    target = "desp2" if operation == "create" else "desp1"
+    row = edof.current_view(host)[1]["items_by_slot"][target + ".base"]
+    ref = "CUSTOM123" if operation == "create" else row["remote"]["ref"]
+    request = dict(csrf="valid", operation=operation, slot=row["slot"], revision=row["revision"],
+                   key="a"*32, confirmed="yes", reference=ref, start="2099-01-04", end="2099-01-14")
+    assert client.post("/sessions/edof", data=request).status_code == 200
+    intent = _claim(issued.pop()).json
+    assert intent["operation"] == operation and "automatic" not in intent
+    data["history"].insert(0, dict(operation=operation, code="catalogue_uncertain", automatic=False,
+                        ref=ref, sid=target, at=stamp, start=intent["start"], end=intent["end"]))
+    html = client.get("/sessions/edof").json["html"]
+    assert "vérifiera automatiquement" in html and "En attente du relevé" not in html
+    assert 'data-ed-confirm="create"' not in html and 'data-ed-confirm="update"' not in html
+    if operation == "create":
+        assert "Présente au dernier contrôle" in html and "Création à confirmer" in html
+    for delay, count in [(15,0), (40,1), (80,1), (341,2), (650,3), (1100,3)]:
+        monkeypatch.setattr(time, "time", lambda: stamp+delay)
+        edof.edof_daily.scan(host,edof,clock+timedelta(seconds=delay))
+        if delay == 40:
+            data["history"].insert(0, dict(operation="check", code="catalogue_partial", at=stamp+60))
+            data.update(complete=False, checked=stamp+60)
+        assert len(issued) == count
+        if delay in (40,341,650):
+            assert _claim(issued[-1]).json == {"operation":"check"}
+    assert "vérifiera automatiquement" not in client.get("/sessions/edof").json["html"]
+    if operation == "create":
+        # A complete read that has not caught up yet must not trigger an automatic
+        # creation under a different, generated reference.
+        data["history"].insert(0, dict(operation="check", code="catalogue_ready", at=stamp+1099))
+        data.update(complete=True, checked=stamp+1099)
+        edof.edof_daily.scan(host,edof,clock+timedelta(seconds=1100))
+        assert len(issued) == 3
+        assert client.post("/sessions/edof",data=request).status_code == 409
+        data["rows"].append(dict(data["rows"][0],key="w"*32,ref=ref,start=row["start"],end=row["end"]))
+        edof.edof_daily.scan(host,edof,clock+timedelta(seconds=1110))
+        assert len(issued)==3
+        with edof.connect(host) as db:
+            assert db.execute("SELECT COUNT(*) FROM edof_create_holds").fetchone()[0] == 0
+        assert "Dates confirmées depuis la relecture" in client.get("/sessions/edof").json["html"]
 
 
 def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
@@ -718,3 +772,124 @@ def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
     html = client.get("/sessions/edof").json["html"]
     assert "Non renseignée" in html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
     assert not issued
+
+
+def _internal_ssiap(site, rule="local_included", reinstate=True, policy="sync"):
+    client, data, records, issued = site
+    records[:] = [local("dec", date_debut="2098-12-01", date_fin="2098-12-14",
+                        date_exam="2098-12-15", catalogue_standard_start="", catalogue_gestion_only=True),
+                  local("apr", date_debut="2099-04-14", date_fin="2099-04-27",
+                        date_exam="2099-04-28", catalogue_standard_start="", catalogue_gestion_only=True)]
+    data.update(rows=[remote(start="2098-12-01", end="2098-12-14", ref="SSIAP1PUGET20981201")],
+                create_supported=True, daily_check=deepcopy(data["history"][0]))
+    if reinstate:
+        with edof.connect(host) as db:
+            for slot in ("dec.base", "apr.base"):
+                edof.edof_daily.set_excluded(db, slot, True)
+                edof.edof_daily.set_excluded(db, slot, False)
+            for n in range(12):
+                edof.edof_daily.set_excluded(db, "other" + str(n), True)
+    form = dict(operation="policy", policy=policy, previous="check", confirmed="yes", csrf="valid",
+                internal=rule, prior_internal="local_read")
+    assert client.post("/sessions/edof", data=form).status_code==200
+    return form
+
+
+@pytest.mark.parametrize("rule,restored,expected", [
+    ("local_read", True, False), ("local_included", False, False),
+    ("local_included", True, True), ("local_read", False, False)])
+def test_internal_edof_scope_independent_of_site_visibility(site, rule, restored, expected):
+    client, data, records, issued = site
+    _internal_ssiap(site, rule, restored)
+    original = deepcopy(records)
+    _run_daily(site)
+    _run_daily(site)
+    assert len(issued) == int(expected)
+    html = client.get("/sessions/edof").json["html"]
+    assert ('Synchronisation EDOF active' in html) == expected
+    if expected:
+        intent = _claim(issued.pop()).json
+        assert intent == dict(operation="create", sid="apr", key="a"*32, version="v1", automatic=True,
+                              reference="SSIAP1PUGET20990414", start="2099-04-14", end="2099-04-27")
+        _run_daily(site)
+        assert not issued
+    assert records == original
+
+
+@pytest.mark.parametrize("reason", ["excluded", "revoked", "ambiguous", "undated", "partial",
+                                     "different_centre", "dates", "check", "exists", "unknown", "variant"])
+def test_internal_permission_cannot_bypass_other_checks(site, reason):
+    client, data, records, issued = site
+    form = _internal_ssiap(site, policy=reason if reason in ("dates","check") else "sync")
+    if reason in ("excluded","revoked"):
+        _run_daily(site)
+        assert len(issued) == 1
+        if reason == "excluded":
+            with edof.connect(host) as db:
+                edof.edof_daily.set_excluded(db,"apr.base",True)
+        else:
+            changed = dict(form, previous="sync", internal="local_read", prior_internal="local_included")
+            assert client.post("/sessions/edof", data=changed).status_code == 200
+        assert _claim(issued.pop()).status_code == 409
+    if reason == "ambiguous":
+        data["rows"].append(remote("b", action="OTHER", start="2095-04-12", end="2095-04-20"))
+    if reason == "undated":
+        data["rows"].append(remote("c", start="",end=""))
+    if reason == "partial":
+        data["complete"] = False
+    if reason == "different_centre":
+        data["rows"][0]["city"]="paris"
+    if reason == "exists":
+        data["rows"].append(remote("b", start="2099-04-14",end="2099-04-27"))
+    if reason == "unknown":
+        data["rows"].append(remote("d",city=""))
+    if reason == "variant":
+        data["rows"][0]["course"]="SSIAP 1 + SST"
+    _run_daily(site)
+    assert not issued
+
+
+def test_scope_change_needs_confirmation_and_a_current_policy(site):
+    client,data,records,issued=site
+    _internal_ssiap(site, "local_read")
+    base = dict(csrf="valid", operation="policy", previous="sync", policy="sync",
+                prior_internal="local_read", internal="local_included", confirmed="yes")
+    for override in (dict(confirmed="no"),dict(internal="local_all"),dict(prior_internal="local_included")):
+        assert client.post("/sessions/edof", data={**base,**override}).status_code==409
+    _run_daily(site)
+    assert not issued
+    assert client.post("/sessions/edof",data=base).status_code == 200
+    assert client.post("/sessions/edof",data=base).status_code == 409
+    _run_daily(site)
+    assert len(issued) == 1
+
+
+def test_reinstated_after_morning_read_rechecks_first_then_creates_once(site,monkeypatch):
+    client, data, records, issued = site
+    _internal_ssiap(site)
+    now = edof.datetime.now(edof.PARIS).replace(hour=11)
+    stamp=now.timestamp()
+    monkeypatch.setattr(time,"time",lambda:stamp)
+    data["daily_check"]["at"]=data["history"][0]["at"]=data["checked"]=stamp-3600
+    for _ in range(3):
+        edof.edof_daily.scan(host,edof,now)
+    assert len(issued) == 1 and _claim(issued.pop()).json == {"operation":"check"}
+    data["history"].insert(0,dict(operation="check", code="catalogue_ready", at=stamp))
+    data.update(checked=stamp,version="new")
+    edof.edof_daily.scan(host,edof,now)
+    assert len(issued)==1
+    intent=_claim(issued.pop()).json
+    assert intent["operation"]=="create" and intent["version"]=="new"
+    data["history"].insert(0,dict(operation="create",code="catalogue_uncertain",automatic=True,
+                                   sid="apr",ref=intent["reference"],at=stamp,
+                                   start=intent["start"],end=intent["end"]))
+    monkeypatch.setattr(time,"time",lambda:stamp+60)
+    edof.edof_daily.scan(host,edof,now+timedelta(seconds=60))
+    assert len(issued)==1 and _claim(issued.pop()).json == {"operation":"check"}
+    data["history"].insert(0,dict(operation="check", code="catalogue_ready", at=stamp+60))
+    data.update(checked=stamp+60)
+    data["rows"].append(remote("b",ref=intent["reference"],start=intent["start"],end=intent["end"]))
+    edof.edof_daily.scan(host,edof,now+timedelta(seconds=60))
+    assert not issued
+    html=client.get("/sessions/edof").json["html"]
+    assert '<strong>2</strong> conformes' in html and "Dates confirmées depuis la relecture" in html

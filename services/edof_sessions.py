@@ -245,13 +245,17 @@ def current_view(services):
     with closing(connect(services)) as db:
         links=dict(db.execute("SELECT slot,target FROM edof_links"))
         excluded={r[0] for r in db.execute("SELECT slot FROM edof_exclusions")}
+        holds=dict(db.execute("SELECT slot,ref FROM edof_create_holds"))
         policy=edof_daily.mode(db)
+        internal=edof_daily.internal_mode(db)
+        included=edof_daily.included_slots(db)
         changes=db.execute("SELECT slot,action,at FROM edof_local_log ORDER BY at DESC LIMIT 10").fetchall()
     now=time.time()
     view=compare(planning,data,links,now)
-    edof_daily.decorate(view,data,excluded,policy,now)
+    edof_daily.decorate(view,data,excluded,policy,now,holds=holds,internal=internal,included=included)
     with closing(connect(services)) as db:
         edof_recovery.decorate(db,view,data,now)
+        view["readback"]=edof_daily.readback_state(db,view,datetime.fromtimestamp(now,PARIS))
     view["changes"]=[dict(item=planning.get(s),action=a,at=t) for s,a,t in changes]
     return data,view,records
 
@@ -293,7 +297,9 @@ def register(app, services):
                     abort(409)
                 if intent.get("automatic"):
                     mode=edof_daily.mode(db)
-                    if (mode!="sync" and not (mode=="dates" and intent["operation"]=="update")) or local["gestion_only"]:
+                    if (intent["operation"] not in ("create", "update")
+                            or (mode!="sync" and not (mode=="dates" and intent["operation"]=="update"))
+                            or not edof_daily.allowed_at_dispatch(db,local)):
                         abort(409)
                     current_link=db.execute("SELECT target FROM edof_links WHERE slot=?",(slot,)).fetchone()
                     if current_link and (intent["operation"]=="create" or current_link[0]!=intent["key"]):
@@ -302,6 +308,10 @@ def register(app, services):
                     # Do not recreate a session that the admin asked to remove,
                     # even if the outcome of the remote request is not yet known.
                     edof_daily.set_excluded(db,slot,True)
+                if intent["operation"]=="create":
+                    if not db.execute("INSERT OR IGNORE INTO edof_create_holds VALUES(?,?,?)",
+                                      (slot,intent["reference"],time.time())).rowcount:
+                        abort(409)
         response = jsonify(intent)
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -320,8 +330,10 @@ def register(app, services):
                 raise ValueError("Confirme le fonctionnement quotidien choisi.")
             with closing(connect(services)) as db,db:
                 db.execute("BEGIN IMMEDIATE")
-                edof_daily.set_mode(db,form.get("policy"),form.get("previous"))
-                if form.get("policy")!=form.get("previous"):
+                edof_daily.set_mode(db,form.get("policy"),form.get("previous"),
+                                    form.get("internal"),form.get("prior_internal"))
+                if (form.get("policy")!=form.get("previous")
+                        or form.get("internal")!=form.get("prior_internal")):
                     db.execute("UPDATE edof_recovery SET cancelled=1 WHERE day=?",(datetime.now(PARIS).date().isoformat(),))
             return dict(message="Réglage quotidien enregistré.")
         if operation != "check":

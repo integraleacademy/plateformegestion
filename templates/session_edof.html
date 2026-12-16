@@ -2,12 +2,15 @@
   {{ start|datefr if start else 'À définir' }}{% if end %} au {{ end|datefr }}{% endif %}
 {%- endmacro %}
 {% macro badge(r) -%}
-  {% if not view.current and r.status in ('À revérifier', 'Contrôle en cours') %}
-    <span class="cn-badge cn-new">En attente du relevé</span>
+  {% if not view.current and not r.excluded and view.readback and view.readback.target and view.readback.target.slot == r.slot %}
+    <span class="cn-badge cn-warn">{{ 'Création' if view.readback.change.operation == 'create' else 'Modification' }} à confirmer</span>
+  {% elif not view.current and r.status in ('À revérifier', 'Contrôle en cours') %}
+    <span class="cn-badge cn-new">{{ 'Présente au dernier contrôle' if r.remote else 'Présence à confirmer' }}</span>
   {% else %}
     <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
   {% endif %}
   {% if r.pending %}<small>Traitement en cours sur EDOF</small>{% endif %}
+  {% if r.creation_hold and not r.excluded and not r.pending %}<small>{{ r.creation_hold }} · Aucun nouvel envoi automatique</small>{% endif %}
 {%- endmacro %}
 {% macro manage(r) -%}
   <div class="ed-actions" role="group" aria-label="Actions EDOF · {{ r.label }} du {{ r.start|datefr if r.start else 'planning' }}">
@@ -68,7 +71,13 @@
     {% elif view.previous_read or not view.current %}Dernier relevé disponible
     {% else %}Catalogue vérifié{% endif %}
   {% endcall %}
-  {{ next_run(next_sync, edof=true) }}
+  {% if view.readback and (view.busy or view.readback.scheduled) %}
+    {% call timing('Prochaine vérification', 'En cours' if view.busy else ('Automatique' if view.online else 'À la reconnexion'), 'waiting', 'calendar') %}
+      Le catalogue sera relu sans renvoyer la demande.
+    {% endcall %}
+  {% else %}
+    {{ next_run(next_sync, edof=true) }}
+  {% endif %}
   {% call timing('Dernière modification', stamp(change.at) if change else 'Non renseignée', 'neutral', 'check') %}
     {% if change %}
       {% if change.code == 'catalogue_uncertain' %}Dates confirmées depuis la relecture
@@ -82,7 +91,7 @@
   <span><strong>Tous les jours dès 7 h</strong> · {{ view.modes[view.policy] }}</span>
   <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
   {% if reviewed %}<span>Contrôle incomplet, catalogue vérifié depuis</span>
-  {% elif auto_issue %}<span class="cn-diff">{{ 'Relecture en cours' if auto.code=='catalogue_uncertain' and view.busy else auto.message }}</span>
+  {% elif auto_issue and not view.readback %}<span class="cn-diff">{{ 'Relecture en cours' if auto.code=='catalogue_uncertain' and view.busy else auto.message }}</span>
   {% elif view.auto_dates_seen and not view.complete %}<span>Dates retrouvées sur le relevé partiel</span>{% endif %}
   {% if next_sync.missing %}<span class="cn-diff">Aucun contrôle automatique reçu aujourd’hui</span>{% endif %}
   {% if view.catchup %}
@@ -99,7 +108,15 @@
 <div class="cn-manual">
   <button type="button" class="primary" data-ed-check {% if view.busy or not view.online %}disabled{% endif %}>{{ 'Vérification en cours…' if view.busy else 'Vérifier sur EDOF' }}</button>
   <span role="status">
-    {% if view.previous_read %}{% if view.busy and view.last.ref %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} en cours.{% else %}{{ view.last.message }}{% endif %} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
+    {% if view.readback %}
+      {% set retry = view.readback %}
+      {% if retry.target %}<strong>{{ retry.target.label }} · {{ cities.get(retry.target.city, 'Centre à préciser') }} · {{ period(retry.change.start, retry.change.end) }}</strong> · {% endif %}
+      {{ 'Création' if retry.change.operation == 'create' else 'Modification' }} en attente d’une nouvelle lecture du catalogue.
+      {% if view.busy %}Vérification en cours.
+      {% elif retry.scheduled %}La plateforme vérifiera automatiquement le résultat{{ ' dès la reconnexion à EDOF' if not view.online }}.
+      {% else %}La confirmation reste en attente. Prochain contrôle quotidien dès 7 h.{% endif %}
+      Les autres lignes affichent le dernier contrôle disponible.
+    {% elif view.previous_read %}{% if view.busy and view.last.ref %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} en cours.{% else %}{{ view.last.message }}{% endif %} Résultats du dernier contrôle affichés. Modifications suspendues jusqu’au prochain contrôle réussi.
     {% elif view.busy %}{{ view.last.message }}
     {% elif not view.current and view.checked %}Les résultats sont en attente d’une nouvelle lecture du catalogue. {{ 'Clique sur « Vérifier sur EDOF » pour actualiser le suivi.' if view.online else 'La connexion EDOF est indisponible.' }}
     {% elif not view.online %}Contrôle automatique à la connexion du jour. Hors veille, ouvre Intégrale EDOF pour activer la connexion.
@@ -139,7 +156,14 @@
       <tr class="ed-period"><th scope="rowgroup" colspan="4">{{ label }} · {{ groups[key]|length }} parcours</th></tr>
       {% for r in groups[key] %}
       <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.tone }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}">
-        <th scope="row"><a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}{% if r.gestion_only %}<small>Diffusion locale · Gestion Stagiaires uniquement</small>{% endif %}</th>
+        <th scope="row">
+          <a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}
+          {% if r.gestion_only %}
+            {% if r.in_scope and view.policy != 'check' %}<small>Session interne · Synchronisation EDOF active</small>
+            {% else %}<small>Gestion Stagiaires uniquement{% if not r.excluded %} · EDOF en lecture seule pour le suivi automatique{% endif %}</small>{% endif %}
+          {% endif %}
+          {% if r.planned and not r.creation_hold and not r.pending %}<small>{{ 'Création' if r.planned == 'create' else 'Correction' }} automatique sous réserve du contrôle EDOF</small>{% endif %}
+        </th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
         <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
         <td>{{ manage(r) }}</td>
@@ -163,11 +187,15 @@
   {% endif %}
   <h3>Dernières opérations du catalogue</h3>
   {% for h in view.history %}
-    <div class="ed-log"><time>{{ stamp(h.at) }} · {{ 'Automatique' if h.automatic else 'Manuel' }}</time><strong>{{ actions.get(h.operation,'Vérification') }}{% if h.ref %} · {{ h.ref }}{% endif %}</strong><span>{{ h.message }}{% if h.start %} · {{ period(h.start,h.end) }}{% endif %}</span></div>
+    <div class="ed-log">
+      <time>{{ stamp(h.at) }}{% if h.automatic %} · Automatique{% elif h.operation in actions %} · Manuel{% endif %}</time>
+      <strong>{{ actions.get(h.operation,'Vérification') }}{% if h.ref %} · {{ h.ref }}{% endif %}</strong>
+      <span>{% if h.code == 'catalogue_uncertain' %}{{ 'Dates confirmées depuis la relecture.' if h == change else 'Résultat non confirmé au moment de l’envoi.' }}{% else %}{{ h.message }}{% endif %}{% if h.start %} · {{ period(h.start,h.end) }}{% endif %}</span>
+    </div>
   {% endfor %}
   {% if view.changes %}<h3>Réglages et exclusions</h3>
     {% for change in view.changes %}
-      <div class="ed-log"><time>{{ stamp(change.at) }}</time><strong>{{ view.modes.get(change.action,'Exclusion' if change.action=='exclude' else 'Réintégration') }}</strong><span>{% if change.item %}{{ change.item.label }} · {{ period(change.item.start,change.item.end) }}{% endif %}</span></div>
+      <div class="ed-log"><time>{{ stamp(change.at) }}</time><strong>{{ view.internal_modes.get(change.action) or view.modes.get(change.action,'Exclusion' if change.action=='exclude' else 'Réintégration') }}</strong><span>{% if change.item %}{{ change.item.label }} · {{ period(change.item.start,change.item.end) }}{% endif %}</span></div>
     {% endfor %}
   {% endif %}
 </div>
@@ -209,15 +237,23 @@
       <button type="button" data-ed-dismiss class="dismiss" aria-label="Fermer">×</button></header>
     <input type="hidden" name="operation" value="policy">
     <input type="hidden" name="previous" value="{{ view.policy }}">
-    <p>Chaque jour à partir de 7 h, heure de Paris, dès que la connexion de Gestion Stagiaires est disponible. Un relevé incomplet peut être relu après 15 minutes, puis une heure.</p>
+    <input type="hidden" name="prior_internal" value="{{ view.internal }}">
+    <p>Chaque jour dès 7 h, heure de Paris, la plateforme compare le planning au catalogue EDOF. Si une création ou une correction reste à confirmer, elle relit le catalogue sans renvoyer la demande.</p>
     <fieldset class="ed-mode-options">
       <legend>Traitement de toutes les formations à venir</legend>
       {% for key,label in view.modes.items() %}
         <label><input type="radio" name="policy" value="{{ key }}" required {% if view.policy==key %}checked{% endif %}>{{ label }}</label>
       {% endfor %}
     </fieldset>
+    <fieldset class="ed-mode-options">
+      <legend>Sessions marquées « Gestion Stagiaires uniquement »</legend>
+      {% for key,label in view.internal_modes.items() %}
+        <label><input type="radio" name="internal" value="{{ key }}" required {% if view.internal==key %}checked{% endif %}>{{ label }}</label>
+      {% endfor %}
+    </fieldset>
+    <p class="ed-note">Le réglage général reste prioritaire. Les dates créées sur EDOF peuvent apparaître sur Mon Compte Formation. La diffusion sur le site internet et dans le CRM reste inchangée.</p>
     <p>Les corrections reprennent les dates de cours du planning. Les créations reprennent le contact, l’adresse et la garantie de l’action identifiée sur EDOF. L’ouverture aux inscriptions et la suppression restent manuelles.</p>
-    <p class="ed-note">Aucune écriture automatique sur les sessions exclues, réservées à Gestion Stagiaires ou ambiguës. Le traitement peut commencer aujourd’hui si le relevé est complet et récent.</p>
+    <p class="ed-note">Les sessions exclues ou sans correspondance certaine ne sont jamais modifiées automatiquement. Le traitement peut commencer aujourd’hui après un contrôle complet et récent.</p>
     <label class="ed-consent"><input name="confirmed" type="checkbox" required value="yes">J’autorise le traitement quotidien sélectionné sur EDOF.</label>
     <p role="alert" class="cn-note" hidden></p>
     <footer><button type="button" class="edit-secondary" data-ed-dismiss>Annuler</button><button type="submit" class="edit-primary">Enregistrer le réglage</button></footer>
@@ -263,7 +299,10 @@
       <input type="hidden" name="slot" value="{{ r.slot }}">
       <input type="hidden" name="revision" value="{{ r.revision }}">
       <div class="ed-id"><strong>{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</strong>{{ period(r.start,r.end) }}</div>
-      <p>{% if r.excluded %}Le parcours reviendra dans les contrôles et, s’il est éligible, dans le traitement quotidien.{% else %}Ce parcours ne figurera plus parmi les écarts et ne sera plus traité automatiquement. Tu pourras le réintégrer à tout moment.{% endif %}</p>
+      <p>{% if r.excluded %}Le parcours reviendra dans les contrôles.
+          {% if view.policy == 'check' or (r.gestion_only and view.internal == 'local_read') %}La plateforme vérifiera sa présence sans modifier EDOF.
+          {% else %}La plateforme pourra corriger ses dates{% if view.policy == 'sync' %} ou créer la session manquante sur EDOF{% endif %}. Ces dates peuvent apparaître sur Mon Compte Formation.{% endif %}
+        {% else %}Ce parcours ne figurera plus parmi les écarts et ne sera plus traité automatiquement. Tu pourras le réintégrer à tout moment.{% endif %}</p>
       <p class="ed-note">Aucune fiche EDOF ni aucune date du planning ne sera modifiée par ce réglage.</p>
       <label class="ed-consent"><input type="checkbox" name="confirmed" required value="yes">Je confirme {{ 'la réintégration' if r.excluded else 'l’exclusion' }} de ce parcours.</label>
       <p role="alert" class="cn-note" hidden></p>

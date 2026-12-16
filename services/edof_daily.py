@@ -14,9 +14,13 @@ from zoneinfo import ZoneInfo
 PARIS = ZoneInfo("Europe/Paris")
 MODES = {"check":"Vérifier uniquement", "dates":"Vérifier et corriger les dates",
          "sync":"Vérifier, corriger les dates et créer les sessions manquantes"}
+INTERNAL = {"local_read":"Vérifier uniquement les sessions internes",
+            "local_included":"Synchroniser les sessions internes réintégrées dans EDOF"}
 CODES = {"APS":"APS","A3P":"A3P","DIRIGEANT initial":"DESPINITIAL","SSIAP 1 + SST":"SSIAP1SST",
          "SSIAP 1":"SSIAP1","SSIAP 2":"SSIAP2","SSIAP 3":"SSIAP3"}
 LOG = logging.getLogger(__name__)
+READBACK_LIMIT = 3
+READBACK_INTERVAL = 300
 
 
 def install(db):
@@ -29,6 +33,10 @@ def install(db):
         started REAL NOT NULL, UNIQUE(slot,day))""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_readback (
         id INTEGER PRIMARY KEY CHECK(id=1), event REAL NOT NULL, attempts INTEGER NOT NULL, last_read REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_create_holds (
+        slot TEXT PRIMARY KEY, ref TEXT NOT NULL, sent REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_plan_reads (
+        id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT NOT NULL, attempts INTEGER NOT NULL, last_read REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_local_log (
         slot TEXT NOT NULL, action TEXT NOT NULL, at REAL NOT NULL)""")
 
@@ -38,9 +46,39 @@ def mode(db):
     return item[0] if item and item[0] in MODES else "check"
 
 
-def set_mode(db,choice,previous):
+def internal_mode(db):
+    row = db.execute("""SELECT action FROM edof_local_log WHERE slot='' AND action GLOB 'local_*'
+                        ORDER BY rowid DESC LIMIT 1""").fetchone()
+    return row[0] if row and row[0] in INTERNAL else "local_read"
+
+
+def included_slots(db):
+    # Read the full log. The ten events displayed in the UI are not a permissions list.
+    return {slot for slot,action in db.execute("""SELECT slot,action FROM edof_local_log
+        WHERE rowid IN (SELECT MAX(rowid) FROM edof_local_log
+                        WHERE slot<>'' AND action IN ('exclude','include') GROUP BY slot)""")
+            if action == "include"}
+
+
+def in_scope(row, rule, included):
+    return (not row["gestion_only"]
+            or (rule == "local_included" and row["slot"] in included))
+
+
+def allowed_at_dispatch(db, row):
+    if db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?", (row["slot"],)).fetchone():
+        return False
+    return not row["gestion_only"] or in_scope(row, internal_mode(db), included_slots(db))
+
+
+def set_mode(db,choice,previous,internal=None,prior_internal=None):
     if choice not in MODES or previous!=mode(db):
         raise ValueError("Le réglage a changé. Actualise le suivi.")
+    if internal is not None or prior_internal is not None:
+        if internal not in INTERNAL or prior_internal != internal_mode(db):
+            raise ValueError("Le réglage des sessions internes a changé. Actualise le suivi.")
+        if internal != prior_internal:
+            db.execute("INSERT INTO edof_local_log VALUES('',?,?)", (internal,time.time()))
     db.execute("INSERT OR REPLACE INTO edof_mode VALUES(1,?,?)",(choice,time.time()))
     db.execute("INSERT INTO edof_local_log VALUES('',?,?)",(choice,time.time()))
 
@@ -70,22 +108,28 @@ def models(local, catalogue, today):
     return list(groups.values())
 
 
-def decorate(view, data, excluded, policy, now):
+def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_read", included=()):
     today=datetime.fromtimestamp(now,PARIS).date().isoformat()
     catalogue=data["rows"]
     locals_=list(view["items_by_slot"].values())
     starts=Counter((r["course"],r["city"],r["start"]) for r in locals_)
     keys=Counter(r["key"] for r in catalogue)
     latest=next((event for event in data["history"] if event.get("automatic")),None)
-    view.update(policy=policy, modes=MODES, daily_check=data.get("daily_check"),
+    view.update(policy=policy, modes=MODES, internal=internal, internal_modes=INTERNAL,
+                daily_check=data.get("daily_check"),
                 latest_auto=latest or data.get("daily_check"),
                 create_supported=bool(data.get("create_supported")))
     for r in locals_:
-        r.update(excluded=r["slot"] in excluded, models=[], proposed="", automatic="")
+        r.update(excluded=r["slot"] in excluded, models=[], proposed="", automatic="", planned="")
+        r["in_scope"] = not r["excluded"] and in_scope(r, internal, included)
+        r["creation_hold"] = (holds or {}).get(r["slot"]) if not r["remote"] else None
         r["pending"]=bool(view["busy"] and view["last"].get("sid")==r["sid"] and
                           view["last"].get("operation") in ("create","update","open","close","delete"))
         if r["excluded"]:
             r.update(tone="excluded",status="Exclue du contrôle",operations=[],options=[])
+            continue
+        if r["creation_hold"]:
+            r.update(tone="warn", status="Création à confirmer", operations=[])
             continue
         if not (r["city"] and r["start"]>today and r["end"]>r["start"]):
             continue
@@ -105,19 +149,23 @@ def decorate(view, data, excluded, policy, now):
             r["proposed"]=reference(r)
             if r["models"] and view["online"] and view["fresh"] and not view["busy"]:
                 r["operations"]=["create"]
-        if (policy not in ("sync","dates") or not view["complete"] or not view["fresh"]
-                or r["gestion_only"] or not view["online"] or view["busy"]):
+        if (policy not in ("sync","dates") or not view["complete"] or not view["current"]
+                or not r["in_scope"] or view["busy"]):
             continue
-        if (remote and r["status"]=="Écart de dates" and "update" in r["operations"] and
+        if (remote and r["status"]=="Écart de dates" and
                 remote["city"]==r["city"] and remote["start"]>today and
                 remote["state"] not in ("archivee","brouillon") and (r["linked"] or r["previous"])):
-            r["automatic"]="update"
-        if (policy=="sync" and "create" in r["operations"] and len(r["models"])==1
-                and r["models"][0]["start"]>=today and not any(x["city"]=="" for x in siblings)
+            r["planned"]="update"
+        if (policy=="sync" and len(r["models"])==1
+                and r["models"][0]["start"]>=today
+                and all(x["city"] and x["start"] and x["end"] for x in siblings)
                 and len({(x["offer"],x["action"]) for x in siblings})==1
                 and not any(x["ref"].casefold()==r["proposed"].casefold() for x in siblings)
                 and not any(x["start"]>=today for x in r["options"])):
-            r["automatic"]="create"
+            r["planned"]="create"
+        # A stale comparison may trigger a new read, never an EDOF write.
+        if view["fresh"] and view["online"] and r["planned"] in r["operations"]:
+            r["automatic"]=r["planned"]
     auto=view["latest_auto"] or {}
     # Evidence for the status text only. A partial read cannot prove absence
     # or authorise an automatic change.
@@ -129,16 +177,20 @@ def decorate(view, data, excluded, policy, now):
           r["tone"]=="ok" for r in locals_))
 
 
-def automatic_intent(row,version):
-    op=row["automatic"]
-    if op not in ("update","create") or row["excluded"] or row["gestion_only"]:
-        return None
+def plan_details(row, op):
     target=row["models"][0] if op=="create" else row["remote"]
-    intent=dict(operation=op,automatic=True,key=target["key"],sid=row["sid"],version=version,
-                start=row["start"],end=row["end"])
+    intent=dict(operation=op,key=target["key"],sid=row["sid"],start=row["start"],end=row["end"])
     if op=="create":
         intent["reference"]=row["proposed"]
     return intent
+
+
+def automatic_intent(row,version):
+    op=row["automatic"]
+    if (op not in ("update","create") or row["excluded"] or not row["in_scope"]
+            or row.get("creation_hold")):
+        return None
+    return dict(plan_details(row,op), automatic=True, version=version)
 
 
 def reservation(row,intent,model=None):
@@ -147,6 +199,28 @@ def reservation(row,intent,model=None):
     target=model or intent.get("reference") or intent["key"]
     return hashlib.sha256(repr((row["slot"],intent["operation"],target,
                  intent["start"],intent["end"],intent.get("reference"))).encode()).hexdigest()
+
+
+def reconcile_creations(db, view):
+    """A missing row after a send is not permission to create it a second time.
+
+    Protect manual references too, even if they differ from the generated one.
+    Only a positive observation or a definite refusal before dispatch clears a hold.
+    """
+    for slot, ref, sent in db.execute("SELECT slot,ref,sent FROM edof_create_holds").fetchall():
+        row = view["items_by_slot"].get(slot)
+        if not row:
+            continue
+        remote = row.get("remote")
+        observed = (view["current"] and view["complete"] and view["checked"] > sent
+                    and remote and remote["ref"] == ref)
+        unsent = any(event.get("operation") == "create" and event.get("sid") == row["sid"]
+                     and event.get("ref") == ref and event.get("at", 0) >= sent
+                     and event.get("code") in ("catalogue_stale", "catalogue_blocked",
+                                              "catalogue_offline", "catalogue_expired")
+                     for event in view["history"])
+        if observed or unsent:
+            db.execute("DELETE FROM edof_create_holds WHERE slot=? AND sent=?", (slot, sent))
 
 
 def record_unsent(db,view):
@@ -178,39 +252,88 @@ def record_unsent(db,view):
                    (row["slot"],day,event["operation"],event["at"],event["at"]-600))
 
 
-def reserve_readback(db, view, now):
-    """Retry a catalogue read after the last automatic write, never the write.
-
-    A running catch-up already schedules its own checks. Once it is done, or
-    after a regular daily write, an interrupted read-back can otherwise leave
-    every course unverified until the next day.
-    """
-    if (view["busy"] or not view["online"] or (view.get("catchup") or {}).get("cancelled")
-            or 17*60+40 <= now.hour*60+now.minute < 18*60+5):
-        return False
+def unconfirmed_change(view):
+    """Keep the original event across retries. A successful read ends the chain."""
     for event in view["history"]:
         if event.get("operation") != "check":
+            if (event.get("operation") in ("create", "update") and
+                    event.get("code") == "catalogue_uncertain" and event.get("at")):
+                return event
             break
-        if event.get("code") not in ("catalogue_unavailable","catalogue_partial","catalogue_expired"):
-            return False
-    else:
-        return False
-    stamp = event.get("at")
-    if (not event.get("automatic") or event.get("operation") not in ("update","create")
-            or event.get("code") != "catalogue_uncertain" or not stamp
-            or datetime.fromtimestamp(stamp,PARIS).date() != now.date()
-            or time.time()-view["last"].get("at",0) < 32):
+        if event.get("code") not in ("catalogue_unavailable", "catalogue_partial", "catalogue_expired",
+                                      "catalogue_offline", "queued", "running"):
+            break
+    return None
+
+
+def readback_state(db, view, now):
+    change = unconfirmed_change(view)
+    if not change:
+        return None
+    stamp = change["at"]
+    previous = db.execute("SELECT event,attempts,last_read FROM edof_readback WHERE id=1").fetchone()
+    attempts, last_read = previous[1:] if previous and previous[0] == stamp else (0, 0)
+    scheduled = (datetime.fromtimestamp(stamp, PARIS).date() == now.date() and now.hour < 19
+                 and not (view.get("catchup") or {}).get("cancelled") and attempts < READBACK_LIMIT)
+    # Gestion Stagiaires declines an immediate follow-up for the first 30 s.
+    due = max(view["last"].get("at", stamp) + 32, last_read + READBACK_INTERVAL)
+    matches = [r for r in view["items_by_slot"].values()
+               if r["sid"] == change.get("sid") and ((
+                   change["operation"] == "create" and r["start"] == change.get("start")
+                   and r["end"] == change.get("end")) or
+                   (r["remote"] and r["remote"]["ref"] == change.get("ref")))]
+    return dict(change=change, scheduled=scheduled, due=due, attempts=attempts,
+                target=matches[0] if len(matches) == 1 else None)
+
+
+def reserve_readback(db, view, now):
+    """An uncertain receipt, including a manual one, only authorises a read."""
+    if (view["busy"] or not view["online"] or not 7 <= now.hour < 19
+            or 17*60+40 <= now.hour*60+now.minute < 18*60+5):
         return False
     db.execute("BEGIN IMMEDIATE")
-    if view["policy"] == "check" or mode(db) != view["policy"]:
+    state = readback_state(db, view, now)
+    if (not state or not state["scheduled"] or mode(db) != view["policy"]
+            or time.time() < state["due"]):
         return False
-    previous = db.execute("SELECT event,attempts,last_read FROM edof_readback WHERE id=1").fetchone()
-    attempts = 0
-    if previous and previous[0] == stamp:
-        attempts = previous[1]
-        if attempts >= 3 or time.time()-previous[2] < 300:
-            return False
-    db.execute("INSERT OR REPLACE INTO edof_readback VALUES(1,?,?,?)",(stamp,attempts+1,time.time()))
+    db.execute("INSERT OR REPLACE INTO edof_readback VALUES(1,?,?,?)",
+               (state["change"]["at"], state["attempts"]+1, time.time()))
+    return True
+
+
+def reserve_plan_read(db, view, today):
+    """Revalidate a new candidate that appeared after the morning freshness window."""
+    if (view["fresh"] or (view.get("catchup") or {}).get("left") or view["last"].get("code") not in
+            ("catalogue_ready", "catalogue_confirmed", "catalogue_expired", "catalogue_unavailable")
+            or time.time()-view["last"].get("at", 0) < 32):
+        return False
+    handled = (view.get("catchup") or {}).get("slots", set())
+    candidates = [row for row in view["items_by_slot"].values() if row["planned"] and row["slot"] not in handled]
+    if not candidates:
+        return False
+    db.execute("BEGIN IMMEDIATE")
+    if mode(db) != view["policy"]:
+        return False
+    pending = []
+    for row in candidates:
+        if not allowed_at_dispatch(db, row):
+            continue
+        intent = plan_details(row,row["planned"])
+        fp = reservation(row, intent)
+        if db.execute("""SELECT 1 FROM edof_auto_requests WHERE fingerprint IN (?,?)
+                      OR (slot=? AND day=?)""", (fp, reservation(row,intent,intent["key"]),
+                                                row["slot"], today)).fetchone():
+            continue
+        pending.append(fp)
+    if not pending:
+        return False
+    signature = hashlib.sha256(repr((today, sorted(pending))).encode()).hexdigest()
+    previous = db.execute("SELECT plan,attempts,last_read FROM edof_plan_reads WHERE id=1").fetchone()
+    attempts = previous[1] if previous and previous[0] == signature else 0
+    if attempts >= READBACK_LIMIT or (previous and time.time()-previous[2] < READBACK_INTERVAL):
+        return False
+    db.execute("INSERT OR REPLACE INTO edof_plan_reads VALUES(1,?,?,?)",
+               (signature, attempts+1, time.time()))
     return True
 
 
@@ -224,28 +347,37 @@ def scan(services,api,now):
     today=now.date().isoformat()
     with closing(api.connect(services)) as db:
         policy=mode(db)
-    if policy=="check":
-        return
     data,view,_=api.current_view(services)
     if not view["busy"]:
         with closing(api.connect(services)) as db,db:
             record_unsent(db,view)
-    if view.get("catchup"):
+            reconcile_creations(db,view)
+    if policy != "check" and view.get("catchup"):
         from . import edof_recovery
         if edof_recovery.scan(services,api,now,data,view):
             return
-    if not view["current"] or not view["complete"]:
+    if not view["current"] or not view["complete"] or view.get("readback"):
         with closing(api.connect(services)) as db,db:
             readback = reserve_readback(db,view,now)
         if readback:
             api.issue(services, {"operation":"check"})
             LOG.info("EDOF_AUTO readback operation=check")
         return
+    if policy == "check" or 17*60+40 <= now.hour*60+now.minute < 18*60+5:
+        return
     automatic=view.get("daily_check") or {}
-    if (view["policy"]!=policy or view["busy"] or not view["fresh"] or not view["complete"] or not view["online"]
+    if (view["policy"]!=policy or view["busy"] or not view["online"]
             or not automatic.get("at") or datetime.fromtimestamp(automatic["at"],PARIS).date()!=now.date()
-            or datetime.fromtimestamp(view["checked"],PARIS).date()!=now.date()
-            or view["last"].get("code") not in ("catalogue_ready","catalogue_confirmed")):
+            or datetime.fromtimestamp(view["checked"],PARIS).date()!=now.date()):
+        return
+    if not view["fresh"]:
+        with closing(api.connect(services)) as db,db:
+            refresh = reserve_plan_read(db,view,today)
+        if refresh:
+            api.issue(services, {"operation":"check"})
+            LOG.info("EDOF_AUTO plan operation=check")
+        return
+    if view["last"].get("code") not in ("catalogue_ready","catalogue_confirmed"):
         return
     rows=sorted(view["items_by_slot"].values(),key=lambda r:(r["automatic"]!="update", r["start"],r["slot"]))
     handled=(view.get("catchup") or {}).get("slots",set())
@@ -258,7 +390,7 @@ def scan(services,api,now):
         fingerprint=reservation(row,intent)
         with closing(api.connect(services)) as db,db:
             db.execute("BEGIN IMMEDIATE")
-            if mode(db)!=policy or db.execute("SELECT 1 FROM edof_exclusions WHERE slot=?",(row["slot"],)).fetchone():
+            if mode(db)!=policy or not allowed_at_dispatch(db,row):
                 return
             if intent["operation"]=="create" and db.execute(
                     "SELECT 1 FROM edof_auto_requests WHERE fingerprint=?",

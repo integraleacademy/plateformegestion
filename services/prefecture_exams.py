@@ -3,11 +3,12 @@ from calendar import monthrange
 from datetime import date, datetime
 from hashlib import sha256
 import hmac
+import sys
 from zoneinfo import ZoneInfo
 
 from flask import abort, flash, redirect, request, session, url_for
 
-from services import jury_exams
+from services import jury_exams, ssiap_dossier
 
 PARIS = ZoneInfo("Europe/Paris")
 LABEL = "Déclarer l’examen SSIAP en préfecture au moins 2 mois avant sa date"
@@ -147,6 +148,7 @@ def record(services, training, action, revision, sent_on=""):
 
 
 def register(app, services):
+    ssiap_dossier.register(app, services, sys.modules[__name__])
     app.jinja_env.globals["prefecture_step_label"] = LABEL
     @app.post("/sessions/<sid>/prefecture-examen")
     def prefecture_exam_record(sid):

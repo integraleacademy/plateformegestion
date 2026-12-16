@@ -7,9 +7,11 @@
   <div class="sheet-period">{{ icon('calendar') }} {{ session_calendar_span(s.date_debut,s.date_fin) }}{% if s.archived %}<b>Archivée</b>{% endif %}</div>
   {{ distribution(s, immediate=true, help_id='fiche-diffusion-info') }}
 </div>
+{% set dossier = ssiap_dossier_context(s) %}
 <nav class="sheet-tabs" aria-label="Rubriques de la session">
   {% set rubriques = [
       ('session-overview','Synthèse','grid'), ('planning-section','Planning','calendar'),
+      ('dossier-prefecture','Préfecture','award') if dossier else none,
       ('steps-section','Étapes','tasks') if with_steps else none, ('jury-section','Jury','users'),
       ('aps-attendance-section','Présences','check') if with_attendance else none,
       (contract_section,'Contrats','contract') if with_contracts else none,
@@ -18,3 +20,4 @@
     <a href="#{{ target }}" data-sheet-link="{{ target }}">{{ icon(glyph) }}{{ title }}</a>
   {% endfor %}
 </nav>
+{% if dossier %}{% include 'session_ssiap_dossier.html' %}{% endif %}

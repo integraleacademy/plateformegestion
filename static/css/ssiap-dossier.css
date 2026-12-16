@@ -1,0 +1,44 @@
+.sd-file { background:#fff; border:1px solid var(--sheet-line); color:var(--sheet-ink); border-radius:16px; padding:clamp(16px,2vw,28px); font-size:14px; line-height:1.45 }
+.sd-file * { box-sizing:border-box }
+.sd-file form,.sd-file h2,.sd-file p { margin:0 }
+.sd-file h2 { font-size:23px; letter-spacing:-.03em; color:inherit }
+.sd-file p { color:var(--sheet-muted); font-size:13px; overflow-wrap:anywhere }
+.sd-file .sd-heading,.sd-file .sd-reference,.sd-file .sd-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.sd-file .sd-heading,.sd-file .sd-reference { justify-content:space-between }
+.sd-file .sd-deadline,.sd-file .sd-badge { border-radius:7px; background:#edf3fa; color:#304e69; padding:5px 10px; font-size:12px; font-weight:650 }
+.sd-file .sd-badge[data-ready=yes] { background:#e2f6ec; color:#146043 }
+.sd-file .sd-badge[data-ready=no],.sd-file .sd-notice { background:#fff5da; color:#784609 }
+.sd-file .sd-notice { padding:12px 14px; border-radius:9px; margin:14px 0 }
+.sd-file .sd-notice a,.sd-file .sd-check a { text-decoration:underline; font-weight:700; color:inherit }
+.sd-file .sd-reference { margin:18px 0; background:#f4f7fa; border-radius:10px; padding:16px 20px; gap:18px }
+.sd-file .sd-reference div { min-width:0; flex:1 1 400px }
+.sd-file .sd-reference strong { display:block; font-size:16px; margin-bottom:4px }
+.sd-file .sd-reference input { max-width:110px }
+.sd-file label { display:grid; gap:6px; min-width:0; font-size:13px; color:var(--sheet-ink); font-weight:650 }
+.sd-file input:not([type=checkbox]),.sd-file textarea,.sd-file select { min-width:0; width:100%; font:inherit; font-weight:450; padding:9px 10px; background:white; color:#1b3041; border:1px solid #becbd6; border-radius:8px; margin:0 }
+.sd-file textarea { resize:vertical }
+.sd-file .sd-check { display:flex; align-items:center; gap:8px; margin:12px 0 }
+.sd-file input[type=checkbox] { width:17px; height:17px; margin:0; flex:none; accent-color:var(--course) }
+.sd-file button { display:inline-flex; align-items:center; justify-content:center; gap:8px; cursor:pointer; padding:9px 15px; font:inherit; font-size:13px; font-weight:670; border-radius:9px; background:#fff; color:var(--sheet-ink); border:1px solid #cad7e1 }
+.sd-file button:hover { background:#f1f5f8 }
+.sd-file .sd-primary { background:var(--course,#22455c); color:#fff; border-color:transparent }
+.sd-file .sd-primary:hover { background:var(--course-end,#122d40) }
+.sd-file .sd-primary .session-glyph { width:17px; height:17px }
+.sd-file .sd-note { margin:10px 0 16px; font-size:12px }
+.sd-file .sd-parts { margin:8px 0 16px }
+.sd-file .sd-part { display:grid; align-items:center; grid-template-columns:30px minmax(0,1fr) auto; gap:12px; padding:14px 0; border-top:1px solid var(--sheet-line) }
+.sd-file .sd-number { display:grid; place-items:center; font-size:12px; font-weight:700; border:1px solid var(--sheet-line); border-radius:9px; color:var(--sheet-muted); height:30px }
+.sd-file .sd-part button { font-size:12px; padding:7px 12px }
+.sd-file .sd-options { margin-top:10px; border-radius:10px; border:1px solid var(--sheet-line); padding:0 15px }
+.sd-file .sd-options[open] { padding-bottom:16px }
+.sd-file .sd-options summary { cursor:pointer; padding:12px 0; font-size:13px; font-weight:680; color:var(--sheet-muted) }
+.sd-file .sd-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:15px; align-items:start; padding-top:6px }
+@media (max-width:620px) {
+  .sd-file .sd-actions { gap:8px }
+  .sd-file .sd-primary { width:100% }
+  .sd-file .sd-reference { padding:14px; gap:12px }
+  .sd-file .sd-reference label { display:flex; align-items:center; gap:14px }
+  .sd-file .sd-part { grid-template-columns:1fr auto; gap:8px }
+  .sd-file .sd-number { display:none }
+  .sd-file .sd-part button { padding:7px }
+}

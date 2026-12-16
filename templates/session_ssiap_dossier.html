@@ -1,0 +1,88 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ssiap-dossier.css') }}">
+<section class="sd-file" id="dossier-prefecture" data-sheet-panel="dossier-prefecture" aria-labelledby="sd-title" hidden>
+  <div class="sd-heading">
+    <h2 id="sd-title">Dossier préfecture</h2>
+    {% if prefecture_item.due %}
+      <span class="sd-deadline">Déclaration de l’examen · {{ prefecture_item.label }}{% if not prefecture_item.declared %} · Échéance du {{ prefecture_item.due|datefr }}{% endif %}</span>
+    {% endif %}
+  </div>
+  {% if dossier.unavailable %}
+    <p role="alert">Dossier indisponible. Rechargez la fiche pour réessayer.</p>
+  {% else %}
+    {% set signed = dossier.trainer_ok and dossier.juror_ok %}
+    {% set endpoint = url_for('ssiap_dossier_pdf', sid=s.id) %}
+    <form method="post" action="{{ endpoint }}" target="_blank" rel="noopener" id="sd-generate">
+      <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+      <input type="hidden" name="revision" value="{{ dossier.revision }}">
+      <div class="sd-reference">
+        <div>
+          <strong>{{ dossier.level }} · Examen du {{ dossier.exam|datefr if dossier.exam else '—' }} de {{ dossier.time }} à {{ dossier.until }}</strong>
+          <p>Formation du {{ dossier.start|datefr }} au {{ dossier.end|datefr }}{% if dossier.standard and dossier.standard != dossier.start %} · Début {{ dossier.level }} le {{ dossier.standard|datefr }}{% endif %}</p>
+          <p>{{ dossier.venue }}</p>
+        </div>
+        <label>Candidats prévus<input name="count" type="number" min="1" max="12" value="12" required></label>
+      </div>
+      {% if dossier.problem %}
+        <p class="sd-notice" role="alert">{{ dossier.problem }} <a href="#planning-section">Voir le planning</a></p>
+      {% else %}
+        {% if dossier.manual %}
+          <label class="sd-check"><input type="checkbox" name="checked_plan" value="yes" {% if signed %}required{% endif %}>
+            J’ai vérifié les dates et le formateur du <a href="{{ url_for('view_planning_pdf', sid=s.id) }}" target="_blank" rel="noopener">planning importé</a>.</label>
+        {% endif %}
+        <div class="sd-actions">
+          <button type="submit" class="sd-primary" name="part" value="dossier">{{ icon('contract') }}Générer le dossier PDF</button>
+          <button type="submit" name="part" value="download" formtarget="_self">Télécharger</button>
+          <span id="sd-state" class="sd-badge" data-ready="{{ 'yes' if signed else 'no' }}">{{ 'Signatures incluses' if signed else 'À signer sur papier' }}</span>
+        </div>
+        <p class="sd-note">Un seul PDF A4 à imprimer. Aucun envoi automatique ni changement du statut de déclaration.</p>
+        <div class="sd-parts">
+          {% for key, title, caption in [
+             ('courrier', 'Demande de présidence de jury', 'SDIS du Var · Courrier du ' ~ (dossier.today|datefr) ~ ' signé et tamponné par le centre'),
+             ('planning', 'Planning détaillé', (dossier.trainer or 'Formateur à préciser') ~ (' · Calculé à partir des dates de la session' if dossier.generated else '')),
+             ('engagement', 'Engagement de présence', (dossier.juror or 'Signataire à renseigner') ~ ' · Membre SSIAP 3 du jury')] %}
+            <div class="sd-part">
+              <span class="sd-number">{{ '%02d'|format(loop.index) }}</span>
+              <div><strong>{{ title }}</strong><p id="sd-{{ key }}-label">{{ caption }}</p></div>
+              <button type="submit" name="part" value="{{ key }}" aria-label="Voir le PDF · {{ title }}">Voir le PDF</button>
+            </div>
+          {% endfor %}
+        </div>
+        {% if not signed %}
+          <p class="sd-notice">Les signatures automatiques sont désactivées. Vérifiez le nom du formateur, le jury de la session et les modèles ci-dessous.</p>
+        {% endif %}
+        <details class="sd-options">
+          <summary>Personnaliser ce dossier</summary>
+          <div class="sd-grid">
+            <label>Signataire de l’engagement<input name="juror" maxlength="80" value="{{ dossier.juror }}"></label>
+            <label>Qualité du signataire<select name="role"><option value="member">Membre SSIAP 3 du jury</option><option value="president">Président du jury déjà désigné</option></select></label>
+            <label>Fonction et établissement<input name="position" maxlength="120" value="{{ dossier.position }}"></label>
+            <label>Destinataire du courrier<textarea name="recipient" rows="5" required>{{ dossier.recipient }}</textarea></label>
+          </div>
+          <label class="sd-check"><input type="checkbox" value="yes" name="sign" {% if signed %}checked{% else %}disabled{% endif %}>
+            Apposer les signatures autorisées du formateur et du membre du jury</label>
+          <p class="sd-note">Un changement de signataire ou de fonction désactive les deux signatures pour cette impression.</p>
+        </details>
+      {% endif %}
+    </form>
+    <details class="sd-options" id="sd-settings">
+      <summary>Modèles et signatures SSIAP{% if dossier.profile.updated %} · enregistrés le {{ dossier.profile.updated|datefr }}{% endif %}</summary>
+      <form method="post" action="{{ endpoint }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ session_location_csrf() }}">
+        <input type="hidden" name="part" value="model">
+        <input type="hidden" name="version" value="{{ dossier.version }}">
+        <p class="sd-note">Réglages communs aux sessions SSIAP. Les images sont réservées à la génération des PDF. Les fichiers existants sont conservés si l’identité et la fonction restent identiques.</p>
+        <div class="sd-grid">
+          <label>Formateur SSIAP<input name="trainer" required maxlength="80" value="{{ dossier.profile.trainer or dossier.trainer }}"></label>
+          <label>Membre du jury SSIAP 3<input name="juror" required maxlength="80" value="{{ dossier.profile.juror or dossier.juror }}"></label>
+          <label>Fonction du membre et établissement<input name="position" required maxlength="120" value="{{ dossier.profile.position }}"></label>
+          {% for key, title in [('trainer_mark','Paraphe du formateur'), ('trainer_full','Signature complète du formateur (facultative)'), ('juror_mark','Signature du membre avec cachet'), ('center_head','En-tête du centre'), ('juror_head','En-tête du membre'), ('juror_foot','Pied de page du membre')] %}
+            <label>{{ title }}<input type="file" name="{{ key }}" accept="image/png,image/jpeg" {% if not dossier.profile.updated and key in ['trainer_mark','juror_mark'] %}required{% endif %}></label>
+          {% endfor %}
+        </div>
+        <label class="sd-check"><input type="checkbox" name="authorized" value="yes" required>J’ai l’accord des deux signataires pour utiliser ces modèles pour les dossiers SSIAP qui les concernent.</label>
+        <button type="submit" class="sd-primary">Enregistrer les modèles SSIAP</button>
+      </form>
+    </details>
+  {% endif %}
+</section>
+<script src="{{ url_for('static', filename='js/ssiap-dossier.js') }}" defer></script>

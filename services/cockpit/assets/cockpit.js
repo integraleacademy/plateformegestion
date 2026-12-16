@@ -119,6 +119,8 @@ let data,
   centre = "",
   page = "accueil";
 let selected = "leads",
+  selectedCourse = "",
+  showAllCourses = false,
   filterSession = "toutes",
   filterKind = "Tout",
   entity = "",
@@ -345,7 +347,7 @@ function overview() {
   const warnings = [];
   if (!data.planning) warnings.push("Planning inaccessible");
   if (data.planning?.errors) warnings.push(data.planning.errors + " fiches à vérifier");
-  if (s?.funnel.stale) warnings.push("Synchronisation VTC à vérifier");
+  if (s?.crm?.stale) warnings.push("Synchronisation des formulaires à vérifier");
   return `<div class="stats">${stat("Demandes du site", number(s?.totals.leads), s ? number(s.totals.views) + " pages vues · tous centres" : "Mesure indisponible", "#audience", "MousePointerClick")}
  ${stat("Visiteurs uniques", number(s?.unique), s?.visitors_since && s.visitors_since.slice(0, 10) >= data.start ? "Depuis le " + day(s.visitors_since) : "Site · tous centres", "#audience", "UsersRound", "purple")}
  ${stat("Inscrits en cours", number(active.sold), data.planning ? active.known + " / " + active.total + " sessions renseignées" : "Planning indisponible", "#formations", "GraduationCap", "green")}
@@ -353,29 +355,84 @@ function overview() {
  ${warnings.length ? `<p class="notice warn">${esc(warnings.join(" · "))}</p>` : ""}
  <div class="split">${chart()}${panel("À traiter", alertRows(topAlerts(4), 4), link("#priorites", "Tout voir"), alertList.length + " priorités détectées")}</div>
  <div class="thirds">${["commercial", "admissions", "conformite"].map((p, i) => panel(["Relation client", "Admissions et contrats", "Contrôles"][i], queueRows(metrics.filter((m) => m[3] === p && m[4] != null).slice(0, 3)), link("#" + p, "Détail"))).join("")}</div>
+ ${journeys()}
  ${panel("Prochains démarrages", trainingRows(list), link("#formations", "Toutes les sessions"))}`;
 }
-function funnel() {
-  const f = data.site?.funnel;
-  if (!f) return panel("Parcours VTC", blank("Données du site indisponibles pour cette période."));
-  const steps = [
-    ["Visiteurs uniques de la page", f.unique],
-    ["Clics d’ouverture", f.clicks],
-    ["Formulaires commencés", f.started],
-    ["Formulaires reçus par le CRM", f.received],
+function journeyDetail(course) {
+  const f = course.forms;
+  const details = new URLSearchParams({ page: course.path, du: data.start, au: data.end });
+  const primary = [
+    ["Vues de la fiche", course.views],
+    ["Visiteurs uniques de la fiche", course.unique],
+    ["Arrivées depuis l’extérieur du site", course.entries],
+    ["Clics sur la fiche", course.clicks],
+    ...(f ? [
+      ["Clics vers le formulaire", f.clicks],
+      ["Formulaires commencés", f.started],
+      ["Formulaires reçus par le CRM", f.received],
+    ] : []),
+    ["Demandes confirmées au total", course.leads],
   ];
-  const top = Math.max(1, ...steps.map((x) => x[1] || 0));
-  return panel(
-    "Parcours VTC",
-    steps
-      .map(
-        ([label, n]) =>
-          `<a class="row" href="/statistiques-site"><div class="grow">${label}${n == null ? "" : meter((100 * n) / top)}</div><b class="num">${number(n)}</b></a>`,
-      )
-      .join("") +
-      `<p class="fine" style="margin-top:14px">Ces volumes portent sur des événements et des visiteurs distincts. Un même visiteur peut effectuer plusieurs actions. ${f.updated ? "Synchronisation CRM du " + day(f.updated) + " à " + clock(f.updated) + "." : "Synchronisation CRM non disponible."} ${f.stale ? "Dernière tentative en échec." : ""} ${f.since && f.since.slice(0, 10) >= data.start ? "Mesure partielle depuis le " + day(f.since) + "." : ""}</p>`,
-    link(urls.crm[1], "CRM"),
-  );
+  const actions = [
+    ["Demande d’informations", course.information],
+    ["Candidature", course.applications],
+    ["Brochure", course.brochures],
+    ["Prise de RDV", course.appointments],
+    ["Téléphone", course.calls],
+  ];
+  const rows = (items) => {
+    const max = Math.max(1, ...items.map(([, n]) => n || 0));
+    return items.map(([label, n]) =>
+      `<div class="row"><div class="grow">${label}${n == null ? "" : meter((100 * n) / max)}</div><b class="num">${number(n)}</b></div>`
+    ).join("");
+  };
+  let note = "Seuls les envois confirmés sur cette fiche sont comptés. Le détail des formulaires du CRM n’est pas disponible pour ce parcours.";
+  if (f) {
+    note = "Les demandes incluent les formulaires reçus par le CRM. " +
+      (f.updated ? "Dernière synchronisation le " + day(f.updated) + " à " + clock(f.updated) + "." : "En attente de synchronisation avec le CRM.") +
+      (f.stale ? " La dernière synchronisation a échoué." : "") +
+      (f.since && f.since.slice(0, 10) >= data.start ? " Suivi du formulaire depuis le " + day(f.since, true) + "." : "");
+  }
+  return `<div class="half journey-detail">
+    <div><h3>${esc(course.name)}</h3>${rows(primary)}</div>
+    <div><h3>Clics sur les boutons</h3>${rows(actions)}</div>
+    </div><p class="fine journey-note">${esc(note)} Un clic ne confirme ni une inscription ni un rendez-vous. Un tiret indique une donnée indisponible.</p>
+    <div class="between journey-links">${action("course", "Toutes les formations", "", "textlink")}${link(urls.site[1] + "?" + details, "Statistiques de la fiche")}</div>`;
+}
+function journeys() {
+  const courses = data.site?.courses;
+  const title = "Parcours par formation";
+  if (!courses?.length) return panel(title, blank("Données du site indisponibles pour cette période."));
+  const chosen = courses.find((c) => c.path === selectedCourse);
+  const families = new Map();
+  for (const c of courses) {
+    if (!families.has(c.family)) families.set(c.family, []);
+    families.get(c.family).push(`<option value="${esc(c.path)}"${c === chosen ? " selected" : ""}>${esc(c.name)}</option>`);
+  }
+  const select = `<select id="course" aria-label="Choisir une formation">
+    <option value="">Toutes les formations (${courses.length})</option>
+    ${Array.from(families, ([family, options]) => `<optgroup label="${esc(family)}">${options.join("")}</optgroup>`).join("")}
+  </select>`;
+  const range = day(data.start) + " – " + day(data.end) + " · Tous les centres";
+  if (chosen) return panel(title, journeyDetail(chosen), select, range);
+  const ranked = [...courses].sort((a, b) => b.views - a.views || b.leads - a.leads || a.name.localeCompare(b.name, "fr"));
+  const peak = Math.max(1, ranked[0].views);
+  const rows = ranked.map((c, i) => `<tr${i >= 6 && !showAllCourses ? " hidden" : ""}>
+    <td class="name">${action("course", c.name, c.path, "link")}</td>
+    <td>${number(c.unique)}</td>
+    <td><div class="journey-views">${meter(100 * c.views / peak)}${number(c.views)}</div></td>
+    <td>${number(c.information)}</td><td>${number(c.applications)}</td>
+    <td>${pill(number(c.leads), c.leads ? "ok" : "neutral")}</td>
+  </tr>`).join("");
+  const coverage = data.site.visitors_since;
+  const note = coverage && coverage.slice(0, 10) >= data.start && coverage.slice(0, 10) <= data.end
+    ? " Visiteurs uniques mesurés depuis le " + day(coverage, true) + "." : "";
+  return panel(title, `<div class="journey-list">${table(
+    ["Formation", "Visiteurs<span> uniques</span>", "Vues", "Clics infos", "Clics candidature", "Demandes<span> confirmées</span>"], rows,
+  )}</div>
+    <button class="textlink journey-toggle" data-act="courses" aria-expanded="${showAllCourses}">${showAllCourses ? "Réduire la liste" : "Voir les " + courses.length + " formations"}</button>
+    <p class="fine journey-note">Cliquez sur une formation pour voir le détail. Les demandes des pages communes restent dans les totaux du site.${note} Un tiret indique une donnée indisponible.</p>`,
+    select, range + " · Par nombre de vues");
 }
 function audience() {
   const s = data.site;
@@ -396,7 +453,7 @@ function audience() {
         )
         .join("") || blank("Aucune mesure dans cette catégorie."),
     );
-  return `<div class="split">${chart()}${funnel()}</div>
+  return `${journeys()}${chart()}
  <div class="half">${list(s.channels, "Origine des entrées")}${list(s.leads, "Demandes confirmées")}</div>
  ${weak.length ? `<div class="notice warn">${weak.length} page(s) au-delà de 100 vues sans demande mesurée. Vérifier le formulaire et le suivi avant de réaffecter un budget.</div>` : ""}
  ${panel("Pages consultées", table(["Page", "Vues", "Uniques", "Clics", "Demandes", "Demandes / vues"], s.pages.map((p) => `<tr><td class="name">${esc(p.name)}<small>${esc(p.path)}</small></td><td>${number(p.views)}</td><td>${number(p.unique)}</td><td>${number(p.clicks)}</td><td>${number(p.leads)}</td><td>${pill(p.rate == null ? "—" : number(p.rate) + " %", weak.includes(p) ? "warn" : "neutral")}</td></tr>`).join("")), link(urls.site[1], "Source"), "Mesure du site depuis le " + day(s.since, true) + " · Uniques depuis le " + (s.visitors_since ? day(s.visitors_since, true) : "début du suivi indisponible"))}
@@ -512,7 +569,7 @@ function team() {
 function queues(p) {
   const entries = metrics.filter((m) => m[3] === p);
   if (p === "commercial")
-    return `<div class="split">${panel("Demandes et opérations", queueRows(entries), link(urls.crm[1], "Accéder au CRM"), "Dossiers en cours · tous centres")}${funnel()}</div>${panel("Suivi des ventes", "<p>Les devis à envoyer et demandes d’assistance sont comptés séparément. Le CRM reste la référence pour les relances nominatives.</p>", link(urls.crm[1], "Fiches CRM"))}`;
+    return `<div class="split">${panel("Demandes et opérations", queueRows(entries), link(urls.crm[1], "Accéder au CRM"), "Dossiers en cours · tous centres")}${panel("Suivi des ventes", "<p>Les devis à envoyer et demandes d’assistance sont comptés séparément. Le CRM reste la référence pour les relances nominatives.</p>", link(urls.crm[1], "Fiches CRM"))}</div>${journeys()}`;
   if (p === "admissions")
     return `<div class="half">${panel("Candidatures", queueRows(entries.slice(0, 2)), link(urls.admissions[1], "Admissions"), "Cumul du portail, toutes promotions confondues")}${panel("Contrats d’apprentissage", queueRows(entries.slice(2)), link(urls.contrats[1], "Contrats"))}</div>${panel("Objectifs par promotion", itemCards(data.items.filter((i) => i.kind === "Objectif" && i.entity === "Intégrale Academy")), action("new", "Créer un objectif", "Objectif"), "Précisez la formation, la rentrée et le nombre de contrats déjà signés. Les compteurs globaux ne sont pas affectés à une promotion.")}`;
   return `<div class="half">${panel("Suivi interne CNAPS", queueRows(entries.filter((m) => m[0] === "cnaps")), link(urls.cnaps[1], "Dossiers"), "Lecture des compteurs internes. Aucune déclaration transmise.")}${panel("Pièces et dotations", queueRows(entries.filter((m) => m[0] !== "cnaps")))}</div>${panel("Échéances réglementaires", itemCards(data.items.filter((i) => i.kind === "Échéance" && !i.done)), action("new", "Ajouter une échéance", "Échéance"), "Suivi manuel des obligations et renouvellements · alerte à 7 jours")}`;
@@ -533,7 +590,7 @@ function sourcesPage() {
     ) +
     panel(
       "Périmètre des données",
-      `<div class="stack"><p>Les séries du site et le suivi VTC concernent Intégrale Academy. Le filtre de période agit sur ces données. Les compteurs métier indiquent l’état actuel de tous les centres.</p><p>Le centre filtre le planning, les tâches et les priorités locales. Les alertes globales restent visibles dans « Tous les centres ». Le taux de remplissage porte sur les sessions dont l’effectif et la capacité sont connus. Un stagiaire présent sur deux sessions compte deux inscriptions.</p><p>Les soldes bancaires, dépenses publicitaires et données nominatives de prospection ne sont pas alimentés ici. Aucune estimation de vente n’est utilisée.</p><p>La saisie de direction reste dans le registre. Aucun envoi à une équipe ou à une administration n’est effectué.</p></div>`,
+      `<div class="stack"><p>La période choisie s’applique au site Intégrale Academy et aux parcours par formation. Chaque fiche compte ses visiteurs uniques séparément. Une même personne peut consulter plusieurs fiches. Les pages communes restent dans les statistiques du site. Les compteurs métier indiquent l’état actuel de tous les centres.</p><p>Le centre filtre le planning, les tâches et les priorités locales. Les alertes globales restent visibles dans « Tous les centres ». Le taux de remplissage porte sur les sessions dont l’effectif et la capacité sont connus. Un stagiaire présent sur deux sessions compte deux inscriptions.</p><p>Les soldes bancaires, dépenses publicitaires et données nominatives de prospection ne sont pas alimentés ici. Aucune estimation de vente n’est utilisée.</p><p>La saisie de direction reste dans le registre. Aucun envoi à une équipe ou à une administration n’est effectué.</p></div>`,
       action("audit", "Journal des modifications"),
     )
   );
@@ -879,7 +936,7 @@ async function refresh() {
     const batch = await request("feeds");
     feeds = batch.feeds;
     remoteError = false;
-    const previous = data.site?.funnel?.updated;
+    const previous = data.site?.crm?.updated;
     if (batch.synced && (!previous || Date.parse(previous) < batch.synced * 1000)) await refreshLocal();
   } catch (err) {
     remoteError = true;
@@ -961,6 +1018,17 @@ document.addEventListener("click", async (e) => {
       selected = key;
       render();
       break;
+    case "courses":
+      showAllCourses = !showAllCourses;
+      render();
+      if (showAllCourses) $$(".journey-list tbody button")[6]?.focus({ preventScroll: true });
+      else $("#course")?.focus();
+      break;
+    case "course":
+      selectedCourse = key;
+      render();
+      $("#course")?.focus();
+      break;
     case "session":
       filterSession = key;
       render();
@@ -1025,6 +1093,11 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "centre") {
     centre = e.target.value;
     render();
+  }
+  if (e.target.id === "course") {
+    selectedCourse = e.target.value;
+    render();
+    $("#course")?.focus({ preventScroll: true });
   }
   if (e.target.id === "company") {
     entity = e.target.value;

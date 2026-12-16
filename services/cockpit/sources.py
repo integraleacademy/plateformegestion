@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import requests
 
-from services import jury_exams, session_catalogue, site_audience, vtc_funnel
+from services import course_pages, jury_exams, session_catalogue, site_audience, vtc_funnel
 
 from .register import PARIS
 
@@ -66,7 +66,10 @@ def audience(path, start, end, now):
             unique=visitors["unique"],
             active=visitors["active"],
             visitors_since=visitors["since"].isoformat() if visitors["since"] else None,
+            # An already open tab can still refresh with the previous cockpit script.
             funnel=funnel,
+            courses=course_pages.journeys(report, by_page, {"/vtc": funnel}),
+            crm={"stale": funnel["stale"], "updated": funnel["updated"]},
             clicks=report["clicks"][:30],
         )
 

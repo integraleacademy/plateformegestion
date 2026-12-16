@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, Response, abort, current_app, render_template, request, url_for
 
-from . import vtc_funnel
+from . import course_pages, vtc_funnel
 
 PARIS = ZoneInfo("Europe/Paris")
 KEEP_DAYS = 395
@@ -260,6 +260,7 @@ def read_report(db, start, end, page, now):
             page_options[page] = page_label[0]
     totals, previous = metrics(), metrics()
     pages, buckets = defaultdict(metrics), defaultdict(metrics)
+    actions_by_page = defaultdict(Counter)
     channels, devices, confirmed, buttons = Counter(), Counter(), Counter(), Counter()
     query = """SELECT day, {hour} AS h, kind, page, action, target, MAX(target_label) AS dest,
                       zone, device, source, SUM(n) AS n FROM audience_report WHERE day BETWEEN ? AND ?"""
@@ -283,6 +284,7 @@ def read_report(db, start, end, page, now):
         elif kind == "lead":
             confirmed[action] += n
         else:
+            actions_by_page[path][action] += n
             title = dest if action == "navigation" and dest else ACTIONS[action]
             buttons[(title, path, zone)] += n
 
@@ -304,7 +306,7 @@ def read_report(db, start, end, page, now):
         old = previous[key]
         comparisons[key] = round((totals[key] - old) * 100 / old) if baseline and old else None
     return dict(totals=totals, comparisons=comparisons, previous=previous, baseline=baseline, since=since,
-                series=series, pages=ranked, clicks=click_rows, page_options=page_options,
+                series=series, pages=ranked, clicks=click_rows, page_options=page_options, actions_by_page=actions_by_page,
                 channels=breakdown(channels, SOURCES), devices=breakdown(devices, DEVICES), leads=breakdown(confirmed, LEADS),
                 previous_from=prev_start, previous_to=start-timedelta(days=1))
 
@@ -341,13 +343,20 @@ def dashboard():
                 }, 200, {"Cache-Control": "private, no-store"}
             report = read_report(db, start, end, page, now)
             unique = visitors["unique"]
-            by_page = period_visitors(db, start, end) if unique is not None and not page and (show_vtc or report["pages"]) else {}
+            by_page = None
+            if unique is not None:
+                by_page = {page: unique} if page else period_visitors(db, start, end)
             funnel = None
             if show_vtc:
                 vtc_unique = unique if page or unique is None else by_page.get("/vtc", 0)
                 funnel = vtc_funnel.report(db, start, end, vtc_unique, PARIS)
             for row in report["pages"]:
-                row["unique"] = unique if page or unique is None else by_page.get(row["path"], 0)
+                row["unique"] = None if by_page is None else by_page.get(row["path"], 0)
+            courses = course_pages.journeys(report, by_page, {"/vtc": funnel})
+            for course in courses:
+                report["page_options"].setdefault(course["path"], course["name"])
+            courses = [c for c in courses if not page or c["path"] == page]
+            courses.sort(key=lambda c: (-c["views"], -c["leads"], c["name"]))
     except sqlite3.Error:
         current_app.logger.exception("Compteurs du site indisponibles")
         if refresh_visitors:
@@ -363,7 +372,7 @@ def dashboard():
         args.update(changes)
         return url_for(".dashboard", **{k: v for k, v in args.items() if v not in (None, "")})
     html = render_template("site_audience.html", **report, metrics=METRICS, num=number, fmt=datelabel,
-                           funnel=funnel, visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
+                           courses=courses, visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
                            start=start, end=end, preset=preset, warning=warning, page=page, now=now,
                            min_date=now.date()-timedelta(days=KEEP_DAYS-1), link=link, offline=False)
     return Response(html, headers={"Cache-Control": "private, no-store"})

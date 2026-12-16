@@ -1213,3 +1213,86 @@ textarea,
       calc(100% - 5px) 53%;
   }
 }
+
+#course {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  width: min(100%, 320px);
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.journey-toggle {
+  margin-top: 10px;
+}
+.journey-list :is(td, th):not(:first-child) {
+  text-align: right;
+}
+.journey-list td {
+  padding-block: 11px;
+}
+.journey-list tr:hover {
+  background: var(--soft);
+}
+.journey-views {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.journey-views .meter {
+  width: clamp(70px, 8vw, 150px);
+  margin-right: auto;
+}
+.journey-detail {
+  gap: 24px;
+}
+.journey-detail h3 {
+  margin-bottom: 8px;
+}
+.journey-note,
+.journey-links {
+  margin-top: 16px;
+}
+.journey-links {
+  flex-wrap: wrap;
+}
+@media (max-width: 800px) {
+  #course {
+    width: 100%;
+    font-size: 16px;
+  }
+  .journey-list table {
+    table-layout: fixed;
+    white-space: normal;
+    font-size: 12px;
+  }
+  .journey-list :is(td, th) {
+    padding-inline: 5px;
+  }
+  .journey-list th:last-child {
+    width: 70px;
+  }
+  .journey-list :is(td, th):first-child {
+    width: 41%;
+    min-width: 0;
+  }
+  .journey-list th span,
+  .journey-list :is(td, th):nth-child(4),
+  .journey-list :is(td, th):nth-child(5),
+  .journey-views .meter {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .journey-list :is(td, th):nth-child(3) {
+    display: none;
+  }
+  .journey-list :is(td, th):first-child {
+    width: auto;
+  }
+  .journey-list :is(td, th):nth-child(2) {
+    width: 60px;
+  }
+}

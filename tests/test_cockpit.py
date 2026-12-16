@@ -218,3 +218,86 @@ def test_failed_sources_expire(portal, monkeypatch):
     assert old["stale"] and old["values"] == {"a": 4}
     monkeypatch.setattr(sources.time, "monotonic", lambda: 2000)
     assert sources.cached("k", lambda: None)["values"] is None
+
+
+def test_course_journeys_use_full_period_and_only_course_pages(logged):
+    client, _ = logged
+    now = datetime.now(sources.PARIS)
+    yesterday = now - timedelta(days=1)
+    aps = "/formations-securite/aps"
+    mos = "/bts/mos"
+    with host.app.app_context():
+        for path in (aps, mos, "/bts", "/formations-securite/ssiap", "/bts/brochure/merci", "/contact", "/bts/nouveau"):
+            site_audience.increment(("view", path, "Fiche", "", "", "", "", "mobile", "google"), now)
+        for day in (yesterday, now):
+            site_audience.record_presence(aps, "a" * 32, day)
+            site_audience.record_presence(mos, "a" * 32, day)
+        for i in range(32):
+            site_audience.increment(("click", "/contact", "Contact", "navigation", f"/p-{i}", str(i), "menu", "", ""), now)
+        for path, action, when in [
+            (aps, "information", yesterday), (aps, "information", now), (aps, "phone", now),
+            (aps, "navigation", now), (mos, "appointment", now), (mos, "application", now),
+            (mos, "brochure", now), ("/bts", "application", now),
+        ]:
+            site_audience.increment(("click", path, "Fiche", action, "", "", "content", "", ""), when)
+        site_audience.increment(("lead", mos, "Fiche", "bts_brochure", "", "", "", "", ""), now)
+        site_audience.increment(("lead", "/contact", "Contact", "chat", "", "", "", "", ""), now)
+
+    def report(period):
+        site = client.get("/cockpit/api/view?period=" + period).json["site"]
+        return site, {c["path"]: c for c in site["courses"]}
+
+    site, courses = report("7")
+    assert len(courses) == 29 and len(site["clicks"]) == 30
+    assert {"/bts/nouveau", "/dirigeant", "/vaedirigeant", "/bachelors/dms", "/parcoursalternance"} <= courses.keys()
+    assert {"/contact", "/formations-securite/ssiap", "/bts", "/bts/brochure/merci"}.isdisjoint(courses)
+    assert site["unique"] == courses[aps]["unique"] == courses[mos]["unique"] == 1
+    assert courses[aps]["information"] == 2 and courses[aps]["calls"] == 1
+    assert courses[aps]["leads"] == 0 and courses[mos]["leads"] == 1
+    assert site["totals"]["leads"] == 2
+    assert courses[mos]["applications"] == courses[mos]["appointments"] == courses[mos]["brochures"] == 1
+    assert courses["/dirigeant"]["views"] == courses["/dirigeant"]["unique"] == 0
+    assert courses["/vtc"]["forms"]["received"] is None
+    _, today = report("jour")
+    assert today[aps]["information"] == 1
+
+
+def test_course_journeys_keep_crm_receipts_separate_and_count_once(logged):
+    client, _ = logged
+    now = datetime.now(sources.PARIS)
+    with host.app.app_context():
+        site_audience.increment(("click", "/vtc", "VTC", "vtc_form", "", "", "content", "", ""), now)
+        site_audience.increment(("lead", "/vtc", "VTC", "chat", "", "", "", "", ""), now)
+        db = site_audience.connect()
+        with db:
+            db.execute("INSERT INTO vtc_form_hours VALUES(?,?,?,?)", (now.date().isoformat(), now.hour, 3, 2))
+            db.execute("UPDATE vtc_form_sync SET since=?,attempted=1,synced=1", (now.isoformat(),))
+        db.close()
+    site = client.get("/cockpit/api/view?period=jour").json["site"]
+    courses = {c["path"]: c for c in site["courses"]}
+    assert len(courses) == 28 and all(c["unique"] is None for c in courses.values())
+    vtc = courses["/vtc"]
+    assert vtc["information"] == vtc["forms"]["clicks"] == 1
+    assert (vtc["forms"]["started"], vtc["forms"]["received"]) == (3, 2)
+    assert site["totals"]["leads"] == vtc["leads"] == 3
+    assert courses["/formations-securite/aps"]["leads"] == 0
+
+
+def test_site_statistics_share_cockpit_catalogue_and_filter(logged):
+    client, _ = logged
+    now = datetime.now(sources.PARIS)
+    with host.app.app_context():
+        site_audience.increment(("click", "/bts/mos", "BTS MOS", "application", "", "", "content", "", ""), now)
+    summary = client.get("/statistiques-site?periode=7")
+    assert summary.status_code == 200 and "Parcours par formation" in summary.text
+    assert "Voir les 28 formations" in summary.text
+    assert "Parcours du formulaire Chauffeur VTC" not in summary.text
+    assert "BTS MOS" in summary.text and "DESP · VAE" in summary.text
+    for path in ("/bts/mos", "/vaedirigeant"):
+        details = client.get("/statistiques-site", query_string={"page": path, "du": now.date(), "au": now.date()})
+        assert details.status_code == 200 and 'id="parcours-formations"' in details.text
+        assert 'id="parcours-vtc"' not in details.text and "Formulaires commencés" not in details.text
+        assert 'id="course-table"' not in details.text
+    assert 'id="parcours-formations"' not in client.get("/statistiques-site?page=/contact").text
+    script = client.get("/cockpit/assets/cockpit.js")
+    assert "Parcours par formation" in script.text and "Parcours VTC" not in script.text

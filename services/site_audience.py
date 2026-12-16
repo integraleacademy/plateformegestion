@@ -28,6 +28,7 @@ DEVICES = {"desktop": "Ordinateur", "mobile": "Mobile", "tablet": "Tablette"}
 ZONES = {"header": "En-tête", "menu": "Menu", "content": "Contenu", "footer": "Pied de page",
          "dialog": "Fenêtre", "floating": "Barre flottante", "form": "Formulaire"}
 ACTIONS = {
+    "course_form": "Ouvrir le formulaire de renseignements",
     "vtc_form": "Ouvrir le formulaire VTC", "navigation": "Lien vers une page", "information": "Demande d’informations", "phone": "Appeler",
     "email": "Envoyer un e-mail", "appointment": "Prendre un RDV", "application": "Candidater",
     "brochure": "Consulter ou demander une brochure", "session": "Choisir une session",
@@ -37,7 +38,8 @@ ACTIONS = {
     "section": "Lien vers une rubrique", "menu": "Ouvrir ou fermer le menu", "filter": "Filtrer ou rechercher",
     "carousel": "Parcourir le carrousel", "submit": "Envoyer le formulaire", "button": "Autre bouton",
 }
-LEADS = {"crm_vtc": "Formulaire VTC reçu par le CRM", "bts_brochure": "Brochure BTS", "planning": "Demande pour une session", "visit": "Visite de l’école",
+LEADS = {"crm_course": "Formulaire de renseignements reçu par le CRM",
+         "crm_vtc": "Formulaire VTC reçu par le CRM", "bts_brochure": "Brochure BTS", "planning": "Demande pour une session", "visit": "Visite de l’école",
          "partnership": "Adhésion au Club Partenaires", "chat": "Demande via le chat"}
 METRICS = {"views": "Pages vues", "entries": "Entrées sur le site", "clicks": "Clics", "leads": "Demandes confirmées"}
 MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
@@ -74,6 +76,10 @@ def initialize(path):
                     device TEXT NOT NULL, source TEXT NOT NULL, n INTEGER NOT NULL,
                     PRIMARY KEY(day,hour,kind,page,action,target,zone,device,source)
                 ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS course_form_starts (
+                    day TEXT NOT NULL, hour INTEGER NOT NULL, page TEXT NOT NULL, action TEXT NOT NULL, n INTEGER NOT NULL,
+                    PRIMARY KEY(day,hour,page,action)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS audience_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS audience_seen (
                     scope TEXT NOT NULL, browser BLOB NOT NULL, last_seen INTEGER NOT NULL,
@@ -88,6 +94,9 @@ def initialize(path):
                 INSERT OR IGNORE INTO audience_meta VALUES('visitor_salt',hex(randomblob(32)));
             """)
             db.executescript(vtc_funnel.SCHEMA)
+            with db:
+                db.execute("INSERT OR IGNORE INTO audience_meta VALUES('course_starts_since',?)",
+                           (datetime.now(PARIS).isoformat(timespec="seconds"),))
 
 
 def connect():
@@ -107,8 +116,15 @@ def fields(event):
     action, target, dest, zone, device, source = (event.get(k, "") for k in ("action", "target", "targetLabel", "zone", "device", "source"))
     if kind == "view" and device in DEVICES and (source in SOURCES or source == "internal"):
         return kind, page, label, "", "", "", "", device, source
-    if kind == "lead" and action in LEADS and action != "crm_vtc":
-        return kind, page, label, action, "", "", "", "", ""
+    if kind in ("lead", "start") and action in LEADS and not action.startswith("crm_"):
+        if kind == "start" and action not in course_pages.NATIVE_FORMS:
+            return None
+        # A specific brochure or session on a shared page has an explicit course.
+        shared = (not course_pages.is_course(page) and course_pages.is_course(target)
+                  and (action == "planning" or action == "bts_brochure" and target.startswith("/bts/")))
+        return kind, page, label, action, target if shared else "", "", "", "", ""
+    if action == "course_form" and (page == "/vtc" or not course_pages.is_course(page)):
+        return None
     if action == "vtc_form" and page != "/vtc":
         return None
     if kind == "click" and action in ACTIONS and zone in ZONES and (not target or PUBLIC_PATH.fullmatch(target)):
@@ -122,7 +138,8 @@ def prune(db, now):
     if last and last[0] == today:
         return
     cutoff = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=KEEP_DAYS - 1)
-    for sql in ("DELETE FROM audience WHERE day < ?", "DELETE FROM audience_returns WHERE day < ?"):
+    for sql in ("DELETE FROM audience WHERE day < ?", "DELETE FROM audience_returns WHERE day < ?",
+                "DELETE FROM course_form_starts WHERE day < ?"):
         db.execute(sql, (cutoff.date().isoformat(),))
     db.execute("DELETE FROM audience_seen WHERE last_seen < ?", (int(cutoff.timestamp()),))
     db.execute("INSERT OR REPLACE INTO audience_meta VALUES('pruned',?)", (today,))
@@ -131,6 +148,14 @@ def prune(db, now):
 def increment(values, now):
     today = now.date().isoformat()
     with closing(connect()) as db, db:
+        if values[0] == "start":
+            page = values[4] or values[1]
+            if course_pages.is_course(page):
+                db.execute("""INSERT INTO course_form_starts VALUES(?,?,?,?,1)
+                              ON CONFLICT(day,hour,page,action) DO UPDATE SET n=n+1""",
+                           (today, now.hour, page, values[3]))
+                prune(db, now)
+            return
         db.execute("""INSERT INTO audience VALUES(?,?,?,?,?,?,?,?,?,?,?,1)
                       ON CONFLICT(day,hour,kind,page,action,target,zone,device,source)
                       DO UPDATE SET n=n+1, label=excluded.label,target_label=excluded.target_label""",
@@ -252,10 +277,10 @@ def read_report(db, start, end, page, now):
     retained = now.date() - timedelta(days=KEEP_DAYS - 1)
     # A previous period is comparable only when all its days were covered.
     baseline = bool(since and prev_start >= retained and prev_start > since.date())
-    page_options = dict(db.execute("""SELECT page, MAX(label) FROM audience_report WHERE day BETWEEN ? AND ?
+    page_options = dict(db.execute("""SELECT page, MAX(label) FROM course_audience_report WHERE day BETWEEN ? AND ?
                                       GROUP BY page ORDER BY MAX(label) COLLATE NOCASE""", (start.isoformat(), end.isoformat())))
     if page and page not in page_options:
-        page_label = db.execute("SELECT label FROM audience_report WHERE page=? ORDER BY day DESC LIMIT 1", (page,)).fetchone()
+        page_label = db.execute("SELECT label FROM course_audience_report WHERE page=? ORDER BY day DESC LIMIT 1", (page,)).fetchone()
         if page_label:
             page_options[page] = page_label[0]
     totals, previous = metrics(), metrics()
@@ -263,7 +288,7 @@ def read_report(db, start, end, page, now):
     actions_by_page = defaultdict(Counter)
     channels, devices, confirmed, buttons = Counter(), Counter(), Counter(), Counter()
     query = """SELECT day, {hour} AS h, kind, page, action, target, MAX(target_label) AS dest,
-                      zone, device, source, SUM(n) AS n FROM audience_report WHERE day BETWEEN ? AND ?"""
+                      zone, device, source, SUM(n) AS n FROM course_audience_report WHERE day BETWEEN ? AND ?"""
     params = [prev_start.isoformat(), end.isoformat()]
     if page:
         query += " AND page=?"
@@ -331,8 +356,7 @@ def dashboard():
     refresh_visitors = request.args.get("actualiser") == "visiteurs"
     try:
         with closing(connect()) as db:
-            show_vtc = page in ("", "/vtc") and not refresh_visitors
-            if show_vtc:
+            if not refresh_visitors and (not page or course_pages.is_course(page)):
                 vtc_funnel.refresh(db)
             db.execute("BEGIN")
             visitors = visitor_counts(db, start, end, page, now)
@@ -346,13 +370,10 @@ def dashboard():
             by_page = None
             if unique is not None:
                 by_page = {page: unique} if page else period_visitors(db, start, end)
-            funnel = None
-            if show_vtc:
-                vtc_unique = unique if page or unique is None else by_page.get("/vtc", 0)
-                funnel = vtc_funnel.report(db, start, end, vtc_unique, PARIS)
+            forms = vtc_funnel.reports(db, start, end, by_page, PARIS, report)
             for row in report["pages"]:
                 row["unique"] = None if by_page is None else by_page.get(row["path"], 0)
-            courses = course_pages.journeys(report, by_page, {"/vtc": funnel})
+            courses = course_pages.journeys(report, by_page, forms, course_pages.native_counts(db, start, end))
             for course in courses:
                 report["page_options"].setdefault(course["path"], course["name"])
             courses = [c for c in courses if not page or c["path"] == page]
@@ -372,6 +393,7 @@ def dashboard():
         args.update(changes)
         return url_for(".dashboard", **{k: v for k, v in args.items() if v not in (None, "")})
     html = render_template("site_audience.html", **report, metrics=METRICS, num=number, fmt=datelabel,
+                           courses_since=next((v["since"] for k, v in forms.items() if k != "/vtc"), None),
                            courses=courses, visitors=visitors, coverage=visitor_coverage(visitors["since"], start, end),
                            start=start, end=end, preset=preset, warning=warning, page=page, now=now,
                            min_date=now.date()-timedelta(days=KEEP_DAYS-1), link=link, offline=False)

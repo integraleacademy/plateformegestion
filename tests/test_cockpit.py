@@ -301,3 +301,91 @@ def test_site_statistics_share_cockpit_catalogue_and_filter(logged):
     assert 'id="parcours-formations"' not in client.get("/statistiques-site?page=/contact").text
     script = client.get("/cockpit/assets/cockpit.js")
     assert "Parcours par formation" in script.text and "Parcours VTC" not in script.text
+
+
+def test_course_forms_share_one_snapshot_and_never_add_starts_to_leads(logged, monkeypatch):
+    client, _ = logged
+    now = datetime.now(sources.PARIS)
+    stamp = now.strftime("%Y-%m-%dT%H")
+    aps, bts = "/formations-securite/aps", "/bts/mos"
+    snapshot = {
+        "since": (now - timedelta(days=14)).isoformat(), "hours": [[stamp, 5, 2]],
+        "courses": {"since": now.isoformat(), "hours": [[aps, stamp, 9, 4], ["/dirigeant", stamp, 2, 1]]},
+    }
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return snapshot
+
+    monkeypatch.setenv("VTC_FUNNEL_KEY", "fixture")
+    monkeypatch.setattr(sources.requests, "get", lambda *args, **kwargs: Reply())
+    with host.app.app_context():
+        def count(kind, page, action, target=""):
+            event = dict(kind=kind, page=page, action=action, label="Fiche", zone="content", target=target)
+            site_audience.increment(site_audience.fields(event), now)
+
+        count("click", aps, "course_form")
+        count("start", "/bts", "bts_brochure", bts)
+        count("lead", "/bts", "bts_brochure", bts)
+        count("start", bts, "bts_brochure", bts)
+        count("start", "/planning", "planning", aps)
+        count("lead", "/planning", "planning", aps)
+        for action in ("crm_course", "crm_vtc"):
+            assert site_audience.fields(dict(kind="lead", page=aps, action=action, label="APS")) is None
+        db = site_audience.connect()
+        for _ in range(2):
+            with db:
+                db.execute("UPDATE vtc_form_sync SET attempted=0")
+            site_audience.vtc_funnel.refresh(db)
+        yesterday = now.date() - timedelta(days=1)
+        old = site_audience.read_report(db, yesterday, yesterday, "", now)
+        forms = site_audience.vtc_funnel.reports(db, yesterday, yesterday, {}, sources.PARIS, old)
+        assert forms[aps]["started"] is None and forms[aps]["received"] is None
+        assert forms["/vtc"]["received"] == 0
+        db.close()
+
+    site = client.get("/cockpit/api/view?period=jour").json["site"]
+    courses = {c["path"]: c for c in site["courses"]}
+    assert len(courses) == 28 and all(c["forms"] for c in courses.values())
+    assert courses[aps]["information"] == courses[aps]["forms"]["clicks"] == 1
+    assert (courses[aps]["forms"]["started"], courses[aps]["forms"]["received"]) == (9, 4)
+    assert (courses[aps]["started"], courses[aps]["leads"]) == (10, 5)
+    assert (courses[bts]["started"], courses[bts]["leads"], courses[bts]["shared"]) == (2, 1, 1)
+    assert courses[bts]["native"][0]["received"] == 1
+    assert courses["/vtc"]["forms"]["received"] == 2 and courses["/vaedirigeant"]["forms"]["received"] == 0
+    assert sum(c["leads"] for c in courses.values()) == site["totals"]["leads"] == 9
+    assert site["totals"]["clicks"] == 1
+    page = client.get("/statistiques-site", query_string={"page": aps, "periode": 1})
+    assert "Demandes reçues dans le CRM" in page.text and "Demande pour une session" in page.text
+    assert "Formulaire VTC reçu par le CRM" not in page.text
+    assert "Brochure BTS" in client.get("/statistiques-site?page=/bts/mos").text
+
+
+def test_bad_course_snapshot_preserves_prior_counts(logged, monkeypatch):
+    client, _ = logged
+    now = datetime.now(sources.PARIS)
+    stamp = now.strftime("%Y-%m-%dT%H")
+    row = ["/dirigeant", stamp, 2, 1]
+    payload = {"since": now.isoformat(), "hours": [], "courses": {"since": now.isoformat(), "hours": [row]}}
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return payload
+
+    monkeypatch.setenv("VTC_FUNNEL_KEY", "fixture")
+    monkeypatch.setattr(sources.requests, "get", lambda *args, **kwargs: Reply())
+    with host.app.app_context():
+        site_audience.increment(("view", "/dirigeant", "DESP", "", "", "", "", "mobile", "google"), now)
+        db = site_audience.connect()
+        site_audience.vtc_funnel.refresh(db)
+        for rows in [[row, row], [["/vtc", stamp, 1, 1]], [["/dirigeant", stamp, -1, 0]],
+                     [["/bts", stamp, 2, 1]], [["/dirigeant", stamp, True, 0]], "bad"]:
+            with db:
+                db.execute("UPDATE vtc_form_sync SET attempted=0")
+            payload["courses"]["hours"] = rows
+            site_audience.vtc_funnel.refresh(db)
+            assert db.execute("SELECT SUM(received) FROM course_form_hours").fetchone()[0] == 1
+        db.close()
+    assert client.get("/cockpit/api/view?period=jour").json["site"]["totals"]["leads"] == 1

@@ -1232,6 +1232,10 @@ textarea,
 .journey-list td {
   padding-block: 11px;
 }
+.journey-list th {
+  white-space: normal;
+  text-transform: none;
+}
 .journey-list tr:hover {
   background: var(--soft);
 }
@@ -1271,28 +1275,28 @@ textarea,
   .journey-list :is(td, th) {
     padding-inline: 5px;
   }
-  .journey-list th:last-child {
-    width: 70px;
+  .journey-list th:last-child,
+  .journey-list th:nth-child(6) {
+    width: 81px;
+    font-size: 11px;
   }
   .journey-list :is(td, th):first-child {
     width: 41%;
     min-width: 0;
   }
-  .journey-list th span,
+  .journey-list th:nth-child(2) span,
+  .journey-list :is(td, th):nth-child(3),
   .journey-list :is(td, th):nth-child(4),
   .journey-list :is(td, th):nth-child(5),
   .journey-views .meter {
     display: none;
   }
 }
-@media (max-width: 380px) {
-  .journey-list :is(td, th):nth-child(3) {
+@media (max-width: 440px) {
+  .journey-list :is(td, th):nth-child(2) {
     display: none;
   }
   .journey-list :is(td, th):first-child {
     width: auto;
-  }
-  .journey-list :is(td, th):nth-child(2) {
-    width: 60px;
   }
 }

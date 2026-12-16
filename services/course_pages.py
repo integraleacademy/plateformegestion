@@ -1,4 +1,6 @@
 """Public course detail pages, including pages with no events in a selected period."""
+import re
+from collections import defaultdict
 
 # Canonical paths from the Academy's seo-pages and upcoming-trainings catalogues.
 # Shared indexes (e.g. /bts) and confirmations cannot be assigned to a single course.
@@ -52,12 +54,22 @@ FAMILIES = {
 }
 
 
+NATIVE_FORMS = {"bts_brochure": "Brochure BTS", "planning": "Demande pour une session", "chat": "Demande via le chat"}
+
+
+def is_course(path):
+    if path in ("/vtc", "/dirigeant", "/vaedirigeant", "/parcoursalternance"):
+        return True
+    return (path != "/formations-securite/ssiap" and path.startswith(tuple(FAMILIES))
+            and bool(re.fullmatch(r"/[a-z-]+/[a-z0-9-]{1,90}", path)))
+
+
 def catalogue(pages):
     """Include new course detail pages measured under existing catalogue sections."""
     courses = {path: (family, name) for family, group in COURSES.items() for path, name in group.items()}
     for page in pages:
         path = page["path"]
-        if path in courses or path == "/formations-securite/ssiap" or path.count("/") != 2:
+        if path in courses or not is_course(path):
             continue
         for prefix, family in FAMILIES.items():
             if path.startswith(prefix):
@@ -66,13 +78,44 @@ def catalogue(pages):
     return courses
 
 
-def journeys(report, by_page, forms):
+def native_counts(db, start, end):
+    """Count first input separately and keep shared-page leads on their original page in site totals."""
+    days = start.isoformat(), end.isoformat()
+    rows = db.execute("""
+        SELECT page,action,SUM(n),0,0 FROM course_form_starts WHERE day BETWEEN ? AND ? GROUP BY page,action
+        UNION ALL
+        SELECT CASE WHEN target<>'' THEN target ELSE page END AS course,action,0,SUM(n),
+               SUM(CASE WHEN target<>'' AND target<>page THEN n ELSE 0 END)
+        FROM audience WHERE day BETWEEN ? AND ? AND kind='lead' GROUP BY course,action
+    """, days + days)
+    counts = defaultdict(dict)
+    for path, action, starts, leads, shared in rows:
+        if action in NATIVE_FORMS and is_course(path):
+            entry = counts[path].setdefault(action, dict(label=NATIVE_FORMS[action], started=0, received=0, shared=0))
+            entry["started"] += starts
+            entry["received"] += leads
+            entry["shared"] += shared
+    since = db.execute("SELECT value FROM audience_meta WHERE key='course_starts_since'").fetchone()[0]
+    for path in COURSES["BTS"]:
+        counts[path].setdefault("bts_brochure", dict(label=NATIVE_FORMS["bts_brochure"], started=0, received=0, shared=0))
+    if end.isoformat() < since[:10]:
+        for group in counts.values():
+            for item in group.values():
+                item["started"] = None
+    return counts
+
+
+def journeys(report, by_page, forms, native):
     """Keep distinct page audiences separate, even in the all-courses view."""
     pages = {row["path"]: row for row in report["pages"]}
     courses = []
     for path, (family, name) in catalogue(report["pages"]).items():
         metrics = pages.get(path, {})
         clicks = report["actions_by_page"][path]
+        crm = forms.get(path)
+        local = list(native[path].values())
+        starts = [item["started"] for item in local] + [crm["started"] if crm else None]
+        shared = sum(item["shared"] for item in local)
         courses.append({
             "path": path,
             "family": family,
@@ -81,12 +124,15 @@ def journeys(report, by_page, forms):
             "views": metrics.get("views", 0),
             "entries": metrics.get("entries", 0),
             "clicks": metrics.get("clicks", 0),
-            "leads": metrics.get("leads", 0),
-            "information": clicks["information"] + clicks["vtc_form"],
+            "leads": metrics.get("leads", 0) + shared,
+            "shared": shared,
+            "native": local,
+            "started": sum(n or 0 for n in starts) if any(n is not None for n in starts) else None,
+            "information": clicks["information"] + clicks["vtc_form"] + clicks["course_form"],
             "applications": clicks["application"],
             "appointments": clicks["appointment"],
             "brochures": clicks["brochure"],
             "calls": clicks["phone"],
-            "forms": forms.get(path),
+            "forms": crm,
         })
     return courses

@@ -366,11 +366,7 @@ function journeyDetail(course) {
     ["Visiteurs uniques de la fiche", course.unique],
     ["Arrivées depuis l’extérieur du site", course.entries],
     ["Clics sur la fiche", course.clicks],
-    ...(f ? [
-      ["Clics vers le formulaire", f.clicks],
-      ["Formulaires commencés", f.started],
-      ["Formulaires reçus par le CRM", f.received],
-    ] : []),
+    ["Formulaires commencés", course.started],
     ["Demandes confirmées au total", course.leads],
   ];
   const actions = [
@@ -386,16 +382,26 @@ function journeyDetail(course) {
       `<div class="row"><div class="grow">${label}${n == null ? "" : meter((100 * n) / max)}</div><b class="num">${number(n)}</b></div>`
     ).join("");
   };
-  let note = "Seuls les envois confirmés sur cette fiche sont comptés. Le détail des formulaires du CRM n’est pas disponible pour ce parcours.";
-  if (f) {
-    note = "Les demandes incluent les formulaires reçus par le CRM. " +
-      (f.updated ? "Dernière synchronisation le " + day(f.updated) + " à " + clock(f.updated) + "." : "En attente de synchronisation avec le CRM.") +
-      (f.stale ? " La dernière synchronisation a échoué." : "") +
-      (f.since && f.since.slice(0, 10) >= data.start ? " Suivi du formulaire depuis le " + day(f.since, true) + "." : "");
-  }
+  const crm = f ? `<div><h3>Formulaire de renseignements</h3>${rows([
+    ["Clics vers le formulaire", f.clicks],
+    ["Formulaires commencés", f.started],
+    ["Formulaires reçus par le CRM", f.received],
+  ])}</div>` : "";
+  const native = (course.native || []).map((item) => `<div><h3>${esc(item.label)}</h3>${rows([
+    ["Formulaires commencés", item.started],
+    ["Demandes confirmées", item.received],
+  ])}</div>`).join("");
+  const note = [
+    "Les demandes de renseignements sont rattachées à la fiche qui a ouvert le formulaire.",
+    course.shared ? number(course.shared) + (course.shared === 1 ? " demande vient" : " demandes viennent") + " du catalogue ou du planning." : "",
+    f?.updated ? "CRM synchronisé le " + day(f.updated) + " à " + clock(f.updated) + "." : "En attente de synchronisation avec le CRM.",
+    f?.stale ? " La dernière synchronisation a échoué." : "",
+    f?.since && f.since.slice(0, 10) >= data.start ? "Suivi CRM depuis le " + day(f.since, true) + "." : "",
+  ].filter(Boolean).join(" ");
   return `<div class="half journey-detail">
     <div><h3>${esc(course.name)}</h3>${rows(primary)}</div>
     <div><h3>Clics sur les boutons</h3>${rows(actions)}</div>
+    ${crm}${native}
     </div><p class="fine journey-note">${esc(note)} Un clic ne confirme ni une inscription ni un rendez-vous. Un tiret indique une donnée indisponible.</p>
     <div class="between journey-links">${action("course", "Toutes les formations", "", "textlink")}${link(urls.site[1] + "?" + details, "Statistiques de la fiche")}</div>`;
 }
@@ -422,16 +428,20 @@ function journeys() {
     <td>${number(c.unique)}</td>
     <td><div class="journey-views">${meter(100 * c.views / peak)}${number(c.views)}</div></td>
     <td>${number(c.information)}</td><td>${number(c.applications)}</td>
+    <td>${number(c.started)}</td>
     <td>${pill(number(c.leads), c.leads ? "ok" : "neutral")}</td>
   </tr>`).join("");
+  const crmSince = courses.find((c) => c.path !== "/vtc" && c.forms?.since)?.forms.since;
+  const crmNote = crmSince && crmSince.slice(0, 10) >= data.start
+    ? " Le suivi CRM par formation a commencé le " + day(crmSince, true) + "." : "";
   const coverage = data.site.visitors_since;
   const note = coverage && coverage.slice(0, 10) >= data.start && coverage.slice(0, 10) <= data.end
     ? " Visiteurs uniques mesurés depuis le " + day(coverage, true) + "." : "";
   return panel(title, `<div class="journey-list">${table(
-    ["Formation", "Visiteurs<span> uniques</span>", "Vues", "Clics infos", "Clics candidature", "Demandes<span> confirmées</span>"], rows,
+    ["Formation", "Visiteurs<span> uniques</span>", "Vues", "Clics infos", "Clics candidature", "<span>Formulaires </span>commencés", "Demandes<span> confirmées</span>"], rows,
   )}</div>
     <button class="textlink journey-toggle" data-act="courses" aria-expanded="${showAllCourses}">${showAllCourses ? "Réduire la liste" : "Voir les " + courses.length + " formations"}</button>
-    <p class="fine journey-note">Cliquez sur une formation pour voir le détail. Les demandes des pages communes restent dans les totaux du site.${note} Un tiret indique une donnée indisponible.</p>`,
+    <p class="fine journey-note">Cliquez sur une formation pour voir les envois reçus par le CRM et les autres demandes. Les brochures BTS et les demandes du planning sont rattachées à la formation choisie.${crmNote}${note} Un tiret indique une donnée indisponible.</p>`,
     select, range + " · Par nombre de vues");
 }
 function audience() {

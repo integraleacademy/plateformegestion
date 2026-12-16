@@ -33,6 +33,9 @@ def period_dates(period, today):
 
 
 def audience(path, start, end, now):
+    if not Path(path).exists():
+        return None
+    site_audience.initialize(str(path))
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
@@ -43,11 +46,11 @@ def audience(path, start, end, now):
         by_page = site_audience.period_visitors(db, start, end) if visitors["unique"] is not None else None
         for row in report["pages"]:
             row["unique"] = by_page.get(row["path"], 0) if by_page is not None else None
-        funnel = vtc_funnel.report(
-            db, start, end, by_page.get("/vtc", 0) if by_page is not None else None, PARIS
-        )
-        for key in ("since", "updated"):
-            funnel[key] = funnel[key].isoformat() if funnel[key] else None
+        forms = vtc_funnel.reports(db, start, end, by_page, PARIS, report)
+        for item in forms.values():
+            for key in ("since", "updated"):
+                item[key] = item[key].isoformat() if item[key] else None
+        funnel = forms["/vtc"]
         return dict(
             **{
                 k: report[k]
@@ -68,7 +71,7 @@ def audience(path, start, end, now):
             visitors_since=visitors["since"].isoformat() if visitors["since"] else None,
             # An already open tab can still refresh with the previous cockpit script.
             funnel=funnel,
-            courses=course_pages.journeys(report, by_page, {"/vtc": funnel}),
+            courses=course_pages.journeys(report, by_page, forms, course_pages.native_counts(db, start, end)),
             crm={"stale": funnel["stale"], "updated": funnel["updated"]},
             clicks=report["clicks"][:30],
         )
@@ -280,6 +283,7 @@ def cached(name, reader):
 def sync_vtc(path):
     if not Path(path).exists():
         return None
+    site_audience.initialize(str(path))
     with closing(sqlite3.connect(path, timeout=2)) as db:
         vtc_funnel.refresh(db)
         return db.execute("SELECT synced FROM vtc_form_sync WHERE id=1").fetchone()[0]
@@ -337,6 +341,12 @@ def warm_up(host):
                 for name in ("formateurs", "dotations"):
                     check(name, lambda key=name: local_summary(host, key))
                 results = remote(host, site_path)
+                def check_courses():
+                    with closing(sqlite3.connect(Path(site_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+                        return db.execute("""SELECT 1 FROM course_form_sync c JOIN vtc_form_sync v ON c.id=v.id
+                                             WHERE c.synced=v.attempted AND c.synced > ?""", (time.time() - 180,)).fetchone()
+
+                check("formulaires_formations", check_courses)
                 for key, batch in results["feeds"].items():
                     status = "available" if batch["values"] is not None else "unavailable"
                     host.app.logger.info("cockpit_read source=%s state=%s", key, status)

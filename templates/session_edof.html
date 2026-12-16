@@ -69,23 +69,22 @@
     {% else %}Catalogue vérifié{% endif %}
   {% endcall %}
   {{ next_run(next_sync, edof=true) }}
-  {% call timing('Dernier contrôle automatique' if auto and auto.operation=='check' else 'Dernier passage automatique',
-                 stamp(auto.at) if auto else 'En attente', 'waiting' if auto_issue or next_sync.missing else 'neutral', 'activity') %}
-    {% if auto and auto.ref %}{{ auto.ref }} · {% endif %}
-    {% if view.auto_dates_seen %}{{ 'Dates confirmées depuis' if view.complete else 'Dates retrouvées sur le relevé partiel' }}
-    {% elif auto and auto.code=='catalogue_uncertain' and view.busy %}Relecture en cours
-    {% elif reviewed %}Contrôle incomplet, catalogue vérifié depuis
-    {% elif auto and auto.code in ('queued','running') %}{{ 'En attente de traitement' if auto.code=='queued' else 'En cours' }}
-    {% elif auto_issue %}{{ auto.message }}
-    {% elif next_sync.missing %}Aucun contrôle automatique reçu aujourd’hui
-    {% elif auto %}{{ 'Catalogue vérifié' if auto.code=='catalogue_ready' else 'Opération confirmée' }}
-    {% else %}Premier passage en attente{% endif %}
+  {% call timing('Dernière modification', stamp(change.at) if change else 'Non renseignée', 'neutral', 'check') %}
+    {% if change %}
+      {% if change.code == 'catalogue_uncertain' %}Dates confirmées depuis la relecture
+      {% else %}{{ {'create':'Fiche créée', 'update':'Dates modifiées', 'open':'Inscriptions ouvertes', 'close':'Inscriptions fermées', 'delete':'Fiche supprimée'}[change.operation] }}{% endif %}
+      {% if change.ref %} · {{ change.ref }}{% endif %}
+    {% else %}Aucune modification confirmée dans l’historique récent{% endif %}
   {% endcall %}
 </div>
 <div class="ed-policy">
   <span class="ed-connection {{ 'is-live' if view.online }}">{{ 'Connexion active' if view.online else 'Connexion en attente' }}</span>
   <span><strong>Tous les jours dès 7 h</strong> · {{ view.modes[view.policy] }}</span>
   <button type="button" class="cn-ref ed-manage" data-ed-manage="policy">Régler la synchronisation</button>
+  {% if reviewed %}<span>Contrôle incomplet, catalogue vérifié depuis</span>
+  {% elif auto_issue %}<span class="cn-diff">{{ 'Relecture en cours' if auto.code=='catalogue_uncertain' and view.busy else auto.message }}</span>
+  {% elif view.auto_dates_seen and not view.complete %}<span>Dates retrouvées sur le relevé partiel</span>{% endif %}
+  {% if next_sync.missing %}<span class="cn-diff">Aucun contrôle automatique reçu aujourd’hui</span>{% endif %}
   {% if view.catchup %}
     {% set batch=view.catchup %}
     {% if batch.cancelled %}<span>Reprise annulée pour aujourd’hui</span>

@@ -405,6 +405,26 @@ def test_gunicorn_workers_coordinate_using_real_file(site,monkeypatch):
     assert len(visits)==1 and visits[0][0] is host and visits[0][1] is edof
 
 
+@pytest.mark.parametrize("automatic", [False, True])
+def test_last_change_is_a_write_not_a_later_automatic_check(site, automatic):
+    client, data, _, issued = site
+    data["history"][0]["automatic"] = True
+    def tile():
+        html = client.get("/sessions/edof").json["html"]
+        assert "Dernier passage automatique" not in html and "Dernier contrôle automatique" not in html
+        return html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
+    assert "Non renseignée" in tile()
+    at = data["checked"] - 7200
+    data["history"].extend([
+        dict(operation="create", code="catalogue_rejected", at=at+300, ref="FAILED"),
+        dict(operation="update", code="catalogue_confirmed", at=at, automatic=automatic, ref="S27A"),
+    ])
+    label = tile()
+    assert edof.datetime.fromtimestamp(at, edof.PARIS).strftime("%d/%m/%Y à %H h %M") in label
+    assert "Dates modifiées" in label and "S27A" in label and "FAILED" not in label
+    assert not issued
+
+
 def test_auto_job_presents_last_verified_results_until_readback(site):
     client,data,records,issued=site
     data["daily_check"]=dict(code="catalogue_expired",at=time.time()-3600,message="Ancien relevé")
@@ -652,7 +672,11 @@ def test_partial_read_can_identify_a_write_without_claiming_full_coverage(site):
         ref="S27A",sid="demo",start="2099-01-05",end="2099-01-15",at=time.time()-100))
     html=client.get("/sessions/edof").json["html"]
     assert "Dates retrouvées sur le relevé partiel" in html and "Dates confirmées depuis" not in html
+    assert "Non renseignée" in html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
     data["history"][0].update(code="catalogue_ready")
     data.update(complete=True)
     assert "Dates confirmées depuis" in client.get("/sessions/edof").json["html"]
+    data["history"][-1]["ref"] = "OTHER"
+    html = client.get("/sessions/edof").json["html"]
+    assert "Non renseignée" in html.split("Dernière modification", 1)[1].split("</div>", 1)[0]
     assert not issued

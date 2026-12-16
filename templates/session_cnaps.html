@@ -141,7 +141,7 @@
             </details>
           {% endif %}
           <details><summary>Historique des contrôles</summary>
-            <div class="cn-log">Dernier passage automatique · {{ stamp(data.last, 'En attente') }}{% if data.manual %} · Dernier passage manuel · {{ stamp(data.manual) }}{% endif %}</div>
+            <div class="cn-log">Synchronisation automatique · {{ stamp(data.last, 'En attente') }}{% if data.manual %} · Synchronisation manuelle · {{ stamp(data.manual) }}{% endif %}</div>
             {% for entry in data.log %}<div class="cn-log"><strong>{{ stamp(entry.at) }}</strong>{% if entry.result != 'initial' %} · {{ 'Manuel' if entry.mode == 'manual' else 'Automatique' }}{% endif %} · {{ entry.title }}{% if entry.detail %} · {{ entry.detail }}{% endif %} · {{ entry.checked }} fiche{{ 's' if entry.checked != 1 }} contrôlée{{ 's' if entry.checked != 1 }} · {{ entry.sent }} envoi{{ 's' if entry.sent != 1 }} confirmé{{ 's' if entry.sent != 1 }}</div>{% else %}<p>En attente du premier relevé.</p>{% endfor %}
             {% if data.can_report %}<a class="cn-ref" href="{{ url_for('cnaps_report') }}">Consigner un relevé</a>{% endif %}
           </details>

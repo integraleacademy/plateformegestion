@@ -210,6 +210,24 @@ def compare(planning, data, links, now):
                 history=data["history"], last=last, complete=data.get("complete"), checked=checked)
 
 
+def last_catalogue_change(view):
+    """Display only. A later check must never replace a write's timestamp."""
+    for event in view["history"]:  # Newest first, manual and automatic together.
+        if not event.get("at") or event.get("operation") not in OPERATIONS:
+            continue
+        if event.get("code") == "catalogue_confirmed":
+            return event
+        # A lost receipt may be followed by a successful catalogue read.
+        # Require the same linked session, reference and both requested dates.
+        if (event.get("code") == "catalogue_uncertain" and event["operation"] in ("create", "update")
+                and view["complete"] and view["checked"] > event["at"] and event.get("ref")
+                and any(r["sid"] == event.get("sid") and r["remote"] and r["tone"] == "ok"
+                        and all(r["remote"][key] == event.get(key) for key in ("ref", "start", "end"))
+                        for r in view["items_by_slot"].values())):
+            return event
+    return None
+
+
 def ticket_hash(ticket):
     return hashlib.sha256(ticket.encode()).hexdigest()
 
@@ -401,6 +419,7 @@ def register(app, services):
                 all_ok = bool(checked_rows) and all(r["tone"] == "ok" for r in checked_rows)
                 response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
                     groups=groups, upcoming=groups["a-venir"], families=families, all_ok=all_ok,
+                    change=last_catalogue_change(view),
                     next_sync=sync_timing.edof_window(now, view["daily_check"]),
                     cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,
                     stamp=lambda t:datetime.fromtimestamp(t,PARIS).strftime("%d/%m/%Y à %H h %M") if t else "En attente"))

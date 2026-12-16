@@ -73,6 +73,7 @@ def test_sync_tab_groups_followups_and_keeps_card_links_and_permissions(dashboar
     assert 'href="#synchronisations" aria-controls="synchronisations"' in navigation
     assert re.findall(r'<section class="cn-panel[^"]*" id="([^"]+)"', sync) == ["cnaps", "edof", "prefecture"]
     assert 'id="cn-future"' in sync and 'id="catalogue"' not in sync
+    assert 'Dernière modification' in sync and 'Dernier passage automatique' not in sync
     assert 'formation=A3P&amp;statut=a-venir&amp;cnaps=toutes#cn-future' in listing
     assert 'data-ed-card="future"' in listing
     assert 'data-url="/sessions/edof"' in sync

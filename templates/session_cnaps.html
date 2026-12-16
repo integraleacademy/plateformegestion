@@ -40,7 +40,7 @@
     {% elif key == 'E' %}<div>{{ stamp(item.planned, 'Date à définir') }}</div>{% endif %}
     {% if item.reason %}<div class="cn-diff">{{ item.reason }}</div>{% endif %}
     {% if item.checked %}<small>Contrôle le {{ stamp(item.checked) }}</small>{% endif %}
-    {% if item.sent %}<small>Dernière synchro le {{ stamp(item.sent) }}</small>{% endif %}
+    {% if item.sent %}<small>Dernière modification le {{ stamp(item.sent) }}</small>{% endif %}
   </td>
 {% endmacro %}
 
@@ -75,7 +75,7 @@
           {% else %}Aucun relevé enregistré{% endif %}
         {% endcall %}
         {{ next_run(data.next_sync) }}
-        {% call timing('Dernier envoi confirmé', stamp(data.sent, 'Aucun envoi confirmé'), 'neutral', 'check') %}
+        {% call timing('Dernière modification', stamp(data.sent, 'Aucune modification confirmée'), 'neutral', 'check') %}
           Dernier contrôle des fiches · {{ stamp(data.checked, 'En attente') }}
         {% endcall %}
       </div>
@@ -133,7 +133,7 @@
               </tbody>
             </table>
           </div>
-          <p class="cn-legend">Une session est synchronisée quand les dates de début et d’examen correspondent au dernier relevé et qu’aucun changement suivi ne reste à traiter. Un passage sans modification conserve la date du dernier envoi confirmé.</p>
+          <p class="cn-legend">Une session est synchronisée quand les dates de début et d’examen correspondent au dernier relevé et qu’aucun changement suivi ne reste à traiter. La date de dernière modification change uniquement après la création ou la mise à jour confirmée d’une fiche sur le CNAPS.</p>
           {% if data.isolated %}
             <details><summary>{{ data.isolated|length }} examen{{ 's' if data.isolated|length > 1 }} hors des sessions suivies</summary>
               <p>Ces fiches sont conservées à part et ne sont pas comptées dans les écarts.</p>

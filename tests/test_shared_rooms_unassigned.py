@@ -175,3 +175,58 @@ def test_creation_with_room_and_edits_still_require_ledger(api, monkeypatch, exi
     with pytest.raises(rooms.RoomError):
         save_session_store(path, data, reservation_guard=rooms.session_guard)
     assert path.read_bytes() == original
+
+
+def test_presence_dates_are_proposed_without_writing_or_creating_courses(api):
+    client, path, _, calls = api
+    data = load_session_store(path)
+    row = data['sessions'][0]
+    row.pop('apsPlanningData')
+    row.pop('sharedRoom')
+    row.update(date_fin='2027-01-29', onsite_start='2027-01-15', onsite_end='2027-01-29')
+    save_session_store(path, data)
+    before = path.read_bytes()
+    item = client.get('/api/shared-rooms/sessions', headers={'Authorization': 'Bearer test'}).json['sessions'][0]
+    assert (item['start'], item['end']) == ('2027-01-15', '2027-01-29')
+    assert item['needs_schedule'] and not item['assigned']
+    assert rooms.projection(row)['slots'] == [] and path.read_bytes() == before
+    assert rooms.room_period(dict(row, catalogue_cleared_periods=['onsite_start'])) is None
+
+
+def test_explicit_a3p_room_period_preserves_module_times_exam_and_source(api):
+    client, path, _, calls = api
+    data = load_session_store(path)
+    row = data['sessions'][0]
+    row.pop('apsPlanningData')
+    row.update(formation='A3P', date_debut='2027-10-28', date_fin='2027-11-03', date_exam='2027-11-04',
+               a3pPlanningData=[dict(date=d, slots=[dict(start='08:30', end='11:00')])
+                                for d in ['2027-10-25','2027-10-28']] +
+                                [dict(date='2027-10-29', slots=[dict(modality='remote')])])
+    save_session_store(path, data)
+    original = deepcopy(row)
+    body = dict(owner='session:aps', room_id='r2', revision=rooms.projection(row)['revision'],
+                room_period=['2027-10-27','2027-11-03'], holidays=['2027-11-01'])
+    def reserve():
+        return client.post('/api/shared-rooms/sessions',json=body,headers={'Authorization':'Bearer test'})
+    assert reserve().status_code == 409 and calls == []
+    body['room_period'] = ['2027-10-28','2027-11-03']
+    assert reserve().status_code == 200
+    updated = load_session_store(path)['sessions'][0]
+    assert dict(updated, sharedRoom=original['sharedRoom']) == original
+    result = rooms.projection(updated)
+    assert [(s['date'], s['start'], s['end']) for s in result['slots']] == [
+        ('2027-10-28','08:30','11:00'), ('2027-11-02','08:00','18:00'),
+        ('2027-11-03','08:00','18:00'), ('2027-11-04','00:00','24:00')]
+    assert result['metadata']['start'] == '2027-10-28'
+    assert result['metadata']['end'] == '2027-11-03'
+    assert [a for a, _ in calls] == ['prepare','finish']
+
+
+def test_holidays_only_skip_fallback_lessons_not_exam():
+    row = dict(id='test', formation='SSIAP1', date_debut='2028-04-14', date_fin='2028-04-27',
+               date_exam='2028-04-28', sharedRoom=dict(room_id='r3', start='08:00', end='18:00',
+                                                       holidays=['2028-04-17', '2028-04-28']))
+    result = rooms.projection(row)
+    assert len(result['slots']) == 10
+    assert result['slots'][-1]['date'] == '2028-04-28'
+    assert '2028-04-17' not in [s['date'] for s in result['slots']]

@@ -167,6 +167,41 @@ def display_trainers(row, groups):
     return staff
 
 
+def room_period(row):
+    """Dates of the published in-person period, independent of module drafts."""
+    cleared = row.get('catalogue_cleared_periods') or ()
+    if 'onsite_start' in cleared or 'onsite_end' in cleared:
+        return None
+    try:
+        lower, upper = date.fromisoformat(row['date_debut']), date.fromisoformat(row['date_fin'])
+        full = row.get('formation') == 'A3P'
+        first = date.fromisoformat(row.get('onsite_start') or (row['date_debut'] if full else ''))
+        last = date.fromisoformat(row.get('onsite_end') or (row['date_fin'] if full else ''))
+    except (KeyError, ValueError, TypeError):
+        return None
+    if lower <= first <= last <= upper and (last-first).days <= 365:
+        return [first.isoformat(), last.isoformat()]
+
+
+def align_room_slots(row, planning, slots, metadata):
+    """An explicit room decision only. Never edit or move training modules."""
+    config = row['sharedRoom']
+    first, last = config['room_period']
+    exams = set(metadata['exam_dates'])
+    kept = [s for s in slots if first <= s['date'] <= last or s['date'] in exams]
+    covered = {s['date'] for s in kept} | exams | set(config.get('holidays', ()))
+    # Never turn an explicit online day into a physical reservation.
+    covered.update(d['date'] for d in planning if d.get('slots'))
+    day, until = date.fromisoformat(first), date.fromisoformat(last)
+    while day <= until:
+        if day.weekday() < 5 and day.isoformat() not in covered:
+            kept.append(dict(date=day.isoformat(), start=config['start'], end=config['end'],
+                             room_id=config['room_id']))
+        day += timedelta(days=1)
+    metadata.update(start=first, end=last)
+    return kept
+
+
 def _projection(row, include_unassigned=False, trainer_groups=None):
     """Preserve v2 exactly; v3 also publishes real slots awaiting a room."""
     old = projection_v1(row)
@@ -201,6 +236,8 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
                     except RoomError:
                         if not include_unassigned or room.get('room_id') or room.get('room_name'):raise
                         needs_schedule=True
+    if planning and config.get('room_period') and config['room_period'] == room_period(row):
+        slots = align_room_slots(row, planning, slots, metadata)
     if include_unassigned and not planning and not slots:
         # Only explicit presence dates, weekdays and hours may become teaching
         # slots. A formation start alone must never invent a presence schedule.
@@ -218,6 +255,8 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
         weekdays=config.get('weekdays',[0,1,2,3,4]) if config else list(range(7))
         slots=[dict(date=(first+timedelta(days=n)).isoformat(),start=start,end=end,**room)
                for n in range((last-first).days+1) if (first+timedelta(days=n)).weekday() in weekdays]
+        if config.get('holidays'):
+            slots = [slot for slot in slots if slot['date'] not in config['holidays']]
     represented_exams=set()
     for day in planning or []:
         if day['date'] in metadata['embedded_exam_dates'] and any(s['date']==day['date'] for s in slots):
@@ -375,12 +414,17 @@ def register(app, load_sessions, save_sessions, sessions_file):
                 total=assignment.get('total',len(p['slots']))
                 unassigned=assignment.get('unassigned',sum(not (s.get('room_id') or s.get('room_name')) for s in p['slots']))
                 assigned=total-unassigned
+                period = room_period(source)
+                dates = {key:p['metadata'][key] for key in ('start','end','formation_start','formation','exam_dates','exam_full_day','needs_schedule')}
+                generated = bool(source.get('a3pPlanningData') or source.get('apsPlanningData'))
+                if period and not generated and not source.get('sharedRoom') and not p['metadata']['start']:
+                    dates['start'], dates['end'] = period
                 rows.append(dict(owner=p['owner'], title=p['title'], revision=p['revision'],
                                  name=source.get('display_name') or source.get('name') or source.get('nom') or source.get('formation') or 'Session',
-                                 **{key:p['metadata'][key] for key in ('start','end','formation_start','formation','exam_dates','exam_full_day','needs_schedule')},
+                                 **dates, onsite_period=period,
                                  count=total, assigned=bool(total and not unassigned and not p['metadata']['needs_schedule']),
                                  assigned_count=assigned, unassigned_count=unassigned,
-                                 generated=bool(source.get('a3pPlanningData') or source.get('apsPlanningData')),
+                                 generated=generated,
                                  config=source.get('sharedRoom') or {}))
             return jsonify(ok=True, sessions=rows, source='sessions', registry=registry)
         data = load_sessions()
@@ -398,6 +442,11 @@ def register(app, load_sessions, save_sessions, sessions_file):
             if start >= end or not isinstance(weekdays, list) or not weekdays or any(type(d) is not int or d not in range(7) for d in weekdays):
                 raise RoomError('Choisissez les jours et les horaires de présence.')
             config=dict(room_id=rid,start=start,end=end,weekdays=weekdays,assignment=secrets.token_urlsafe(16))
+            if payload.get('room_period'):
+                period = room_period(row)
+                if not period or period != payload['room_period'] or row.get('formation') != 'A3P' or not row.get('a3pPlanningData'):
+                    raise RoomError('Les dates de la fiche ont changé. Rechargez la session.')
+                config['room_period'] = period
             if not (row.get('a3pPlanningData') or row.get('apsPlanningData')):
                 metadata=session_metadata(row)
                 try:
@@ -408,6 +457,12 @@ def register(app, load_sessions, save_sessions, sessions_file):
                 if first>last or (last-first).days>1100 or (row.get('date_debut') and first<date.fromisoformat(row['date_debut'])):
                     raise RoomError('Vérifiez les dates du présentiel.')
                 config.update(presence_start=first.isoformat(),presence_end=last.isoformat())
+            if payload.get('holidays') and ('presence_start' in config or 'room_period' in config):
+                dates = payload['holidays']
+                if not isinstance(dates, list) or len(dates) > 48 or any(
+                        not isinstance(d, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) for d in dates):
+                    raise RoomError('Vérifiez les jours fériés.')
+                config['holidays'] = sorted(set(dates))
             row['sharedRoom'] = config
             save_sessions(data)
         else:

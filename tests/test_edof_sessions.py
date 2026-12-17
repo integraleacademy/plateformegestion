@@ -421,6 +421,32 @@ def test_ssiap_continues_other_variant_then_reclaims_only_unsent_slot(site,monke
         assert db.execute("SELECT slot FROM edof_create_holds").fetchall()==[("march.sst",)]
 
 
+@pytest.mark.parametrize("found", [False, True])
+def test_confirmed_creation_with_partial_catalogue_rechecks_before_other_variant(site,monkeypatch,found):
+    client, data, _, _ = site
+    scan, fail, first = _march_retry(site,monkeypatch,legacy=True,both=True)
+    assert scan(6600)=={"operation":"check"}
+    base = scan(6700,result="catalogue_ready")
+    assert base["reference"]=="SSIAP1PUGET20990318"
+    sst = data["rows"].pop(1)
+    data["rows"].append(remote("m",ref=base["reference"],start=base["start"],end=base["end"]))
+    data.update(complete=False,checked=time.time()+99)
+    data["history"].insert(0,dict(operation="create",code="catalogue_confirmed",automatic=True,
+        sid=base["sid"],ref=base["reference"],start=base["start"],end=base["end"],at=time.time()+100))
+    assert scan(6820) is None
+    html = client.get("/sessions/edof").json["html"]
+    assert "Création confirmée sur EDOF" in html and "avant de poursuivre les autres sessions" in html
+    assert scan(6840)=={"operation":"check"}
+    assert scan(6940,result="catalogue_partial") is None
+    assert scan(7000) is None
+    assert scan(7141)=={"operation":"check"}
+    data["rows"].append(sst)
+    if found:
+        data["rows"].append(dict(sst,key="z"*32,ref="MARS-SST",start=first["start"],end=first["end"]))
+    assert scan(7240,result="catalogue_ready")== (None if found else dict(first,version="7240"))
+    assert scan(7300) is None
+
+
 def test_three_bounded_delays_and_no_counter_reset_after_restart(site,monkeypatch):
     client, data, records, issued = site
     scan, fail, first = _march_retry(site,monkeypatch)

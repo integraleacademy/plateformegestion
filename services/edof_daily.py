@@ -370,6 +370,14 @@ def unconfirmed_change(view):
     """Keep the original event across retries. A successful read ends the chain."""
     for event in view["history"]:
         if event.get("operation") != "check":
+            # EDOF can confirm a new session but fail to list a different
+            # course on that same read (e.g. SSIAP 1 succeeds, SST returns
+            # HTTP 500). Refresh the catalogue, never repeat that write.
+            if (not view.get("complete") and event.get("automatic") and event.get("at")
+                    and event.get("operation") in ("create", "update")
+                    and event.get("code") == "catalogue_confirmed"
+                    and view["policy"] in ("sync", "dates")):
+                return event
             # The next operation must be a complete independent read, even when
             # the failed creation is not due yet. This frees the other sessions.
             if (event.get("automatic") and no_create_sent(event) and event.get("at")

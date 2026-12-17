@@ -2,7 +2,7 @@
   {{ start|datefr if start else 'À définir' }}{% if end %} au {{ end|datefr }}{% endif %}
 {%- endmacro %}
 {% macro badge(r) -%}
-  {% if not view.current and not r.excluded and view.readback and not view.readback.unsent and view.readback.target and view.readback.target.slot == r.slot %}
+  {% if not view.current and not r.excluded and view.readback and view.readback.change.code == 'catalogue_uncertain' and view.readback.target and view.readback.target.slot == r.slot %}
     <span class="cn-badge cn-warn">{{ 'Création' if view.readback.change.operation == 'create' else 'Modification' }} à confirmer</span>
   {% elif r.previously_seen %}
     <span class="cn-badge cn-new">Présente au dernier contrôle complet</span>
@@ -128,11 +128,12 @@
     {% if view.readback %}
       {% set retry = view.readback %}
       {% if retry.target %}<strong>{{ retry.target.label }} · {{ cities.get(retry.target.city, 'Centre à préciser') }} · {{ period(retry.change.start, retry.change.end) }}</strong> · {% endif %}
-      {% if retry.unsent %}{{ retry.change.message }}
+      {% if retry.change.code == 'catalogue_confirmed' %}{{ 'Création confirmée' if retry.change.operation == 'create' else 'Modification confirmée' }} sur EDOF. Le relevé du catalogue reste partiel.
+      {% elif retry.unsent %}{{ retry.change.message }}
       {% elif retry.seen %}La fiche est présente sur EDOF aux dates prévues. Le relevé du catalogue reste partiel.
       {% else %}{{ 'Création' if retry.change.operation == 'create' else 'Modification' }} en attente d’une nouvelle lecture du catalogue.{% endif %}
       {% if view.busy %}Vérification en cours.
-      {% elif retry.scheduled and retry.unsent %}Le catalogue sera relu{{ ' dès la reconnexion à EDOF' if not view.online }} avant de poursuivre les autres sessions.
+      {% elif retry.scheduled and (retry.unsent or retry.change.code == 'catalogue_confirmed') %}Le catalogue sera relu{{ ' dès la reconnexion à EDOF' if not view.online }} avant de poursuivre les autres sessions.
       {% elif retry.scheduled %}La plateforme vérifiera automatiquement le résultat{{ ' dès la reconnexion à EDOF' if not view.online }}.
       {% else %}Prochain contrôle quotidien dès 7 h.{% endif %}
       {% if not view.current %}Les autres lignes affichent le dernier contrôle disponible.{% endif %}

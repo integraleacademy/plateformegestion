@@ -12,6 +12,7 @@
     <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
   {% endif %}
   {% if r.pending %}<small>Traitement en cours sur EDOF</small>{% endif %}
+  {% if r.creation_note %}<small>Création automatique suspendue. {{ r.creation_note }}</small>{% endif %}
   {% if r.creation_hold and not r.excluded and not r.pending %}<small>{{ r.creation_hold }} · Aucun nouvel envoi automatique</small>{% endif %}
 {%- endmacro %}
 {% macro manage(r) -%}
@@ -167,7 +168,10 @@
             {% if r.in_scope and view.policy != 'check' %}<small>Session interne · Synchronisation EDOF active</small>
             {% else %}<small>Gestion Stagiaires uniquement{% if not r.excluded %} · EDOF en lecture seule pour le suivi automatique{% endif %}</small>{% endif %}
           {% endif %}
-          {% if r.planned and not r.creation_hold and not r.pending %}<small>{{ 'Création' if r.planned == 'create' else 'Correction' }} automatique sous réserve du contrôle EDOF</small>{% endif %}
+          {% if r.planned and not r.creation_hold and not r.pending %}
+            {% if r.creation_model %}<small>Création automatique prévue après vérification · Modèle {{ r.creation_model.ref }}</small>
+            {% else %}<small>Correction automatique sous réserve du contrôle EDOF</small>{% endif %}
+          {% endif %}
         </th>
         <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
         <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif r.previously_seen %}Dernière présence vérifiée le {{ stamp(r.previously_seen) }}{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
@@ -350,7 +354,7 @@
               <label>Session modèle du même centre et du même parcours
                 <select name="key" required>
                   {% if r.models|length > 1 %}<option value="">Choisir l’action EDOF</option>{% endif %}
-                  {% for model in r.models %}<option value="{{ model.key }}">{{ model.ref }} · {{ cities.get(model.city) }} · {{ model.offer }} / {{ model.action }}</option>{% endfor %}
+                  {% for model in r.models %}<option value="{{ model.key }}"{% if r.creation_model and r.creation_model.key == model.key %} selected{% endif %}>{{ model.ref }} · {{ cities.get(model.city) }} · {{ model.offer }} / {{ model.action }}</option>{% endfor %}
                 </select>
               </label>
               <label>Nouvelle référence EDOF<input type="text" name="reference" value="{{ r.proposed }}" required pattern="[A-Za-z0-9]{1,32}" maxlength="32"></label>

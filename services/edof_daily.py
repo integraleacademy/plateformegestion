@@ -108,6 +108,37 @@ def models(local, catalogue, today):
     return list(groups.values())
 
 
+def creation_model(local, catalogue, today, templates):
+    """Only expired sessions may be ignored when comparing offer/action pairs.
+
+    Keep the complete history for manual selection and collision checks.
+    A running session on another action, or a gap in the catalogue data,
+    prevents an automatic choice even if one future template looks usable.
+    """
+    upcoming = [row for row in templates if row["start"] >= today]
+    if not upcoming:
+        return None, "Aucune session à venir ne peut servir de modèle."
+    ambiguous = "Plusieurs offres ou actions EDOF sont possibles. Choisis le modèle à utiliser."
+    if len(upcoming) != 1:
+        return None, ambiguous
+    target = upcoming[0]
+    proposed = reference(local).casefold()
+    for row in catalogue:
+        if row["course"] != local["course"] or row["city"] not in ("", local["city"]):
+            continue
+        if not row["city"] or not row["start"] or not row["end"] or row["end"] < row["start"]:
+            return None, "Le centre ou les dates d’une fiche EDOF restent à vérifier."
+        if row["ref"].casefold() == proposed:
+            return None, "La référence proposée existe déjà sur EDOF."
+        if row["start"] == local["start"] or row["end"] in (local["end"], local.get("exam")):
+            return None, "Une fiche EDOF reprend déjà une de ces dates."
+        if row["end"] >= today and (row["offer"], row["action"]) != (target["offer"], target["action"]):
+            return None, ambiguous
+    if any(row["start"] >= today for row in local["options"]):
+        return None, "Une autre session à venir reste à associer au planning."
+    return target, ""
+
+
 def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_read", included=()):
     today=datetime.fromtimestamp(now,PARIS).date().isoformat()
     catalogue=data["rows"]
@@ -120,7 +151,8 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
                 latest_auto=latest or data.get("daily_check"),
                 create_supported=bool(data.get("create_supported")))
     for r in locals_:
-        r.update(excluded=r["slot"] in excluded, models=[], proposed="", automatic="", planned="")
+        r.update(excluded=r["slot"] in excluded, models=[], creation_model=None, creation_note="",
+                 proposed="", automatic="", planned="")
         r["in_scope"] = not r["excluded"] and in_scope(r, internal, included)
         r["creation_hold"] = (holds or {}).get(r["slot"]) if not r["remote"] else None
         r["pending"]=bool(view["busy"] and view["last"].get("sid")==r["sid"] and
@@ -156,13 +188,10 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
                 remote["city"]==r["city"] and remote["start"]>today and
                 remote["state"] not in ("archivee","brouillon") and (r["linked"] or r["previous"])):
             r["planned"]="update"
-        if (policy=="sync" and len(r["models"])==1
-                and r["models"][0]["start"]>=today
-                and all(x["city"] and x["start"] and x["end"] for x in siblings)
-                and len({(x["offer"],x["action"]) for x in siblings})==1
-                and not any(x["ref"].casefold()==r["proposed"].casefold() for x in siblings)
-                and not any(x["start"]>=today for x in r["options"])):
-            r["planned"]="create"
+        if policy == "sync" and r["models"]:
+            r["creation_model"], r["creation_note"] = creation_model(r, siblings, today, r["models"])
+            if r["creation_model"]:
+                r["planned"] = "create"
         # A stale comparison may trigger a new read, never an EDOF write.
         if view["fresh"] and view["online"] and r["planned"] in r["operations"]:
             r["automatic"]=r["planned"]
@@ -178,7 +207,7 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
 
 
 def plan_details(row, op):
-    target=row["models"][0] if op=="create" else row["remote"]
+    target=row["creation_model"] if op=="create" else row["remote"]
     intent=dict(operation=op,key=target["key"],sid=row["sid"],start=row["start"],end=row["end"])
     if op=="create":
         intent["reference"]=row["proposed"]

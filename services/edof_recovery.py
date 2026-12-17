@@ -32,18 +32,13 @@ def candidate(r, catalogue, today, policy):
         ref=target["ref"]
         previous=(target["start"],target["end"])
     else:
-        if (policy!="sync" or r["linked"] or r["status"] not in ("À vérifier","Non trouvée à ces dates")
-                or any(x["start"]>=today for x in r["options"])):
+        if policy!="sync" or r["linked"] or r["status"] not in ("À vérifier","Non trouvée à ces dates"):
             return
-        models=daily.models(r,catalogue,today)
-        ref=daily.reference(r)
-        if (len(models)!=1 or models[0]["start"]<today or any(
-                x["course"]==r["course"] and (not x["city"] or (x["city"]==r["city"] and
-                (x["ref"].casefold()==ref.casefold() or x["start"]==r["start"] or x["end"]==r["end"])))
-                for x in catalogue)):
+        target, _ = daily.creation_model(r, catalogue, today, daily.models(r, catalogue, today))
+        if not target:
             return
         kind="create"
-        target=models[0]
+        ref=daily.reference(r)
         previous=None
     # A previous creation may become the latest model for the same action.
     # A change of action, course, centre, dates or source of an edit voids consent.

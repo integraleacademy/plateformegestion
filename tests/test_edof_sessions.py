@@ -348,6 +348,104 @@ def _claim(ticket):
     return host.app.test_client().post(edof.CLAIM,json={"ticket":ticket},headers={"Authorization":"Bearer test-bridge"})
 
 
+def _aps_with_history(site):
+    _, data, records, _ = site
+    records[:] = [local("april", formation="APS", date_debut="2099-04-05", date_fin="2099-05-11",
+                        date_exam="2099-05-12"),
+                  local("june", formation="APS", date_debut="2099-06-07", date_fin="2099-07-09",
+                        date_exam="2099-07-12", catalogue_gestion_only=True),
+                  local("july", formation="APS", date_debut="2099-07-05", date_fin="2099-08-10",
+                        date_exam="2099-08-11")]
+    data.update(create_supported=True, daily_check=deepcopy(data["history"][0]), rows=[
+        remote("h", course="APS", offer="OLD", action="OLD", ref="NOV2022",
+               start="2022-11-14", end="2022-12-19"),
+        remote("a", course="APS", offer="CURRENT", action="PUGET", ref="APRIL",
+               start="2099-04-05", end="2099-05-11"),
+        remote("j", course="APS", offer="CURRENT", action="PUGET", ref="JULY",
+               start="2099-07-05", end="2099-08-10")])
+    with edof.connect(host) as db:
+        edof.edof_daily.set_excluded(db,"june.base",True)
+        edof.edof_daily.set_excluded(db,"june.base",False)
+        edof.edof_daily.set_mode(db,"sync","check","local_included","local_read")
+
+
+@pytest.mark.parametrize("reverse", [True,False])
+def test_aps_uses_unique_upcoming_action_in_daily_and_recovery(site, reverse):
+    client, data, _, issued = site
+    _aps_with_history(site)
+    if reverse:
+        data["rows"].reverse()
+    _, view, _ = edof.current_view(host)
+    row = view["items_by_slot"]["june.base"]
+    today = edof.datetime.now(edof.PARIS).date().isoformat()
+    proposal = edof.edof_recovery.candidate(row, data["rows"], today, "sync")
+    assert proposal and (proposal["offer"], proposal["action"]) == ("CURRENT", "PUGET")
+    html = client.get("/sessions/edof").json["html"]
+    assert "Modèle APRIL" in html and re.search(r'<option value="a{32}" selected>APRIL', html)
+    assert re.search(r'<option value="h{32}">NOV2022', html)
+    _run_daily(site)
+    _run_daily(site)
+    assert len(issued) == 1
+    assert _claim(issued[0]).json == dict(operation="create", sid="june", key="a"*32, automatic=True,
+        reference="APSPUGET20990607", start="2099-06-07", end="2099-07-09", version="v1")
+
+
+@pytest.mark.parametrize("problem", ["upcoming", "ongoing", "missing_end", "unknown_city",
+                                     "reference", "expired_only", "unmatched", "partial"])
+def test_old_offer_does_not_hide_risks(site, problem):
+    client, data, records, issued = site
+    _aps_with_history(site)
+    old, _, july = data["rows"]
+    if problem == "upcoming":
+        july.update(action="OTHER")
+    if problem == "ongoing":
+        old.update(end="2098-12-19")
+    if problem == "missing_end":
+        old.update(end="")
+    if problem == "unknown_city":
+        old.update(city="")
+    if problem == "reference":
+        old.update(ref="apspuget20990607")
+    if problem == "expired_only":
+        data["rows"] = [old]
+    if problem == "unmatched":
+        records.pop()
+    if problem == "partial":
+        data["complete"] = False
+    _run_daily(site)
+    assert not issued
+    if problem in ("upcoming", "ongoing"):
+        html = client.get("/sessions/edof").json["html"]
+        assert "Création automatique suspendue. Plusieurs offres ou actions EDOF" in html
+        assert "Modèle APRIL" not in html
+        row = edof.current_view(host)[1]["items_by_slot"]["june.base"]
+        today = edof.datetime.now(edof.PARIS).date().isoformat()
+        assert edof.edof_recovery.candidate(row, data["rows"], today, "sync") is None
+
+
+@pytest.mark.parametrize("outcome,expected", [("catalogue_stale", 1), ("catalogue_uncertain", 0)])
+def test_aps_after_manual_preflight_requires_check_and_proof_of_no_send(site, outcome, expected):
+    client, data, _, issued = site
+    _aps_with_history(site)
+    row = edof.current_view(host)[1]["items_by_slot"]["june.base"]
+    response = client.post("/sessions/edof", data=dict(
+        operation="create", csrf="valid", confirmed="yes", slot=row["slot"],
+        revision=row["revision"], key="a"*32, reference=row["proposed"]))
+    assert response.status_code == 200 and len(issued) == 1
+    intent = _claim(issued.pop()).json
+    data["history"].insert(0, dict(operation="create", automatic=False, code=outcome, at=time.time(),
+        sid=intent["sid"], ref=intent["reference"], start=intent["start"], end=intent["end"]))
+    _run_daily(site)
+    assert not issued
+    data.update(checked=time.time(), version="v2")
+    data["history"].insert(0, dict(operation="check", code="catalogue_ready", at=data["checked"]))
+    _run_daily(site)
+    _run_daily(site)
+    assert len(issued) == expected
+    if expected:
+        assert _claim(issued[0]).json == dict(intent, version="v2", automatic=True)
+
+
 def test_confirmed_policy_and_single_daily_creation(site):
     client,data,records,issued=site
     form=_paris(site)

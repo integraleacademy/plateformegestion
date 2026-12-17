@@ -230,3 +230,28 @@ def test_holidays_only_skip_fallback_lessons_not_exam():
     assert len(result['slots']) == 10
     assert result['slots'][-1]['date'] == '2028-04-28'
     assert '2028-04-17' not in [s['date'] for s in result['slots']]
+
+
+def test_break_for_fallback_never_cancels_exam_or_detailed_slots(api):
+    client, path, _, calls = api
+    data = load_session_store(path)
+    row = data['sessions'][0]
+    row.pop('apsPlanningData')
+    row.update(formation='A3P',date_debut='2027-06-07',date_fin='2027-08-10',date_exam='2027-08-11')
+    save_session_store(path, data)
+    body = dict(owner='session:aps', room_id='r1', revision=rooms.projection(row)['revision'],
+                presence_start='2027-06-08',presence_end='2027-08-10',holidays=['2027-07-14'])
+    def reserve(**params):
+        return client.post('/api/shared-rooms/sessions',json=dict(body,**params),headers={'Authorization':'Bearer test'})
+    assert reserve(pause_start='2027-06-21').status_code == 409
+    assert reserve(pause_start='2027-06-21', pause_end='2027-08-11').status_code == 409
+    assert not calls
+    assert reserve(pause_start='2027-06-21', pause_end='2027-06-25').status_code == 200
+    updated = load_session_store(path)['sessions'][0]
+    days = [s['date'] for s in rooms.projection(updated)['slots']]
+    assert not any('2027-06-21' <= d <= '2027-06-25' or d == '2027-07-14' for d in days)
+    assert '2027-06-18' in days and '2027-06-28' in days and days[-2:] == ['2027-08-10','2027-08-11']
+    updated['date_exam'] = '2027-06-24'
+    assert '2027-06-24' in [s['date'] for s in rooms.projection(updated)['slots']]
+    updated['a3pPlanningData'] = [dict(date='2027-06-22', slots=[dict(start='08:30',end='11:00')])]
+    assert [s['date'] for s in rooms.projection(updated)['slots']] == ['2027-06-22','2027-06-24']

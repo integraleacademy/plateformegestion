@@ -257,6 +257,10 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
                for n in range((last-first).days+1) if (first+timedelta(days=n)).weekday() in weekdays]
         if config.get('holidays'):
             slots = [slot for slot in slots if slot['date'] not in config['holidays']]
+        # A break applies only to fallback reservations. Explicit timetable
+        # entries take precedence, and exams are added independently below.
+        if config.get('pause_start') and config.get('pause_end'):
+            slots = [s for s in slots if not config['pause_start'] <= s['date'] <= config['pause_end']]
     represented_exams=set()
     for day in planning or []:
         if day['date'] in metadata['embedded_exam_dates'] and any(s['date']==day['date'] for s in slots):
@@ -457,6 +461,15 @@ def register(app, load_sessions, save_sessions, sessions_file):
                 if first>last or (last-first).days>1100 or (row.get('date_debut') and first<date.fromisoformat(row['date_debut'])):
                     raise RoomError('Vérifiez les dates du présentiel.')
                 config.update(presence_start=first.isoformat(),presence_end=last.isoformat())
+                if payload.get('pause_start') or payload.get('pause_end'):
+                    try:
+                        pause_start = date.fromisoformat(payload.get('pause_start'))
+                        pause_end = date.fromisoformat(payload.get('pause_end'))
+                    except (ValueError,TypeError):
+                        raise RoomError('Indiquez les deux dates de l’interruption.')
+                    if not first < pause_start <= pause_end < last:
+                        raise RoomError('L’interruption doit se situer entre le début et la fin du présentiel.')
+                    config.update(pause_start=pause_start.isoformat(), pause_end=pause_end.isoformat())
             if payload.get('holidays') and ('presence_start' in config or 'room_period' in config):
                 dates = payload['holidays']
                 if not isinstance(dates, list) or len(dates) > 48 or any(

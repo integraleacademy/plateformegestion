@@ -208,6 +208,9 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
     metadata = session_metadata(row)
     config = row.get('sharedRoom') or {}
     planning = row.get('a3pPlanningData') if row.get('formation')=='A3P' else row.get('apsPlanningData')
+    arrival_date = config.get('arrival_date') if config.get('arrival_room_id') else None
+    if arrival_date in metadata['exam_dates']:
+        arrival_date = None
     slots = [dict(s) for s in old['slots']]
     needs_schedule=False
     if planning:
@@ -219,6 +222,10 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
                 if modality in ('elearning','distanciel','remote','distance'):continue
                 name=physical_name(slot.get('room') or day.get('room') or row.get('salle') or row.get('room'))
                 room={'room_id':config['room_id']} if config.get('room_id') else {'room_name':name} if name else {}
+                # Preserve a dated reception room when the timetable is
+                # published later. Never move an exam or another day.
+                if arrival_date and day['date'] == arrival_date:
+                    room = {'room_id': config['arrival_room_id']}
                 if not room and include_unassigned:room={'room_id':None}
                 if room:
                     try:
@@ -261,6 +268,11 @@ def _projection(row, include_unassigned=False, trainer_groups=None):
         # entries take precedence, and exams are added independently below.
         if config.get('pause_start') and config.get('pause_end'):
             slots = [s for s in slots if not config['pause_start'] <= s['date'] <= config['pause_end']]
+    if arrival_date and (not planning or config.get('room_period')):
+        for slot in slots:
+            if slot['date'] == arrival_date:
+                slot['room_id'] = config['arrival_room_id']
+                slot.pop('room_name', None)
     represented_exams=set()
     for day in planning or []:
         if day['date'] in metadata['embedded_exam_dates'] and any(s['date']==day['date'] for s in slots):
@@ -476,6 +488,18 @@ def register(app, load_sessions, save_sessions, sessions_file):
                         not isinstance(d, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) for d in dates):
                     raise RoomError('Vérifiez les jours fériés.')
                 config['holidays'] = sorted(set(dates))
+            arrival = payload.get('arrival_room_id')
+            if arrival:
+                arrival_date = config.get('presence_start') or session_metadata(row)['start']
+                if (not isinstance(arrival, str) or not arrival.strip() or len(arrival) > 100 or
+                        not arrival_date or arrival_date != payload.get('arrival_date') or
+                        arrival_date in session_metadata(row)['exam_dates']):
+                    raise RoomError('Vérifiez la date et la salle du premier jour de présentiel.')
+                if arrival != rid:
+                    config.update(arrival_date=arrival_date, arrival_room_id=arrival)
+                    candidate = projection(dict(row, sharedRoom=config))
+                    if not any(s['date'] == arrival_date and s.get('room_id') == arrival for s in candidate['slots']):
+                        raise RoomError('Aucun cours en présentiel à cette date. Vérifiez le premier jour et les jours cochés.')
             row['sharedRoom'] = config
             save_sessions(data)
         else:

@@ -255,3 +255,42 @@ def test_break_for_fallback_never_cancels_exam_or_detailed_slots(api):
     assert '2027-06-24' in [s['date'] for s in rooms.projection(updated)['slots']]
     updated['a3pPlanningData'] = [dict(date='2027-06-22', slots=[dict(start='08:30',end='11:00')])]
     assert [s['date'] for s in rooms.projection(updated)['slots']] == ['2027-06-22','2027-06-24']
+
+
+def test_first_day_room_checked_together_with_main_room_and_retained_after_timetable(api):
+    client, path, _, calls = api
+    data = load_session_store(path)
+    row = data['sessions'][0]
+    row.pop('apsPlanningData')
+    row.update(formation='A3P', date_debut='2027-06-07', date_fin='2027-08-10', date_exam='2027-08-11',
+               sharedRoom=dict(room_id='r1', presence_start='2027-06-08', presence_end='2027-08-10',
+                               start='08:00', end='18:00', weekdays=[0,1,2,3,4], holidays=['2027-07-14'],
+                               pause_start='2027-06-21', pause_end='2027-06-25'))
+    save_session_store(path, data)
+    old = rooms.projection(row)
+    body = dict(row['sharedRoom'], owner=old['owner'], revision=old['revision'], arrival_room_id='r1c',
+                arrival_date='2027-06-07', presence_start='2027-06-07')
+    def reserve(**params):
+        return client.post('/api/shared-rooms/sessions',json=dict(body,**params),headers={'Authorization':'Bearer test'})
+    assert reserve(arrival_date='2027-06-08').status_code == 409
+    assert reserve(holidays=['2027-06-07']).status_code == 409
+    assert reserve(weekdays=[1, 2, 3, 4]).status_code == 409
+    assert reserve(arrival_room_id=['r1c']).status_code == 409
+    assert not calls
+    assert reserve().status_code == 200
+    updated = load_session_store(path)['sessions'][0]
+    new = rooms.projection(updated)
+    assert new['metadata']['start'] == '2027-06-07'
+    assert new['slots'][0] == dict(room_id='r1c',date='2027-06-07',start='08:00',end='18:00')
+    assert new['slots'][1:] == old['slots']
+    assert len(new['slots']) == 42 and new['slots'][-1]['room_id'] == 'r1'
+    assert [a for a, _ in calls] == ['prepare', 'finish']
+    assert calls[0][1]['slots'] == new['slots']
+    updated['a3pPlanningData'] = [dict(date=d, slots=[dict(start='08:30',end='12:30',trainer='X'),
+                                                  dict(start='13:00',end='15:00')])
+                                  for d in ['2027-06-07','2027-06-08']]
+    detail = rooms.projection(updated)
+    assert [s['room_id'] for s in detail['slots']] == ['r1c', 'r1c', 'r1', 'r1', 'r1']
+    assert detail['metadata']['display_trainers']['days']['2027-06-07'][0]['room_id'] == 'r1c'
+    updated['a3pPlanningData'].pop(0)
+    assert all(s['room_id'] == 'r1' for s in rooms.projection(updated)['slots'])

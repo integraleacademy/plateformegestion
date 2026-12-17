@@ -5,6 +5,7 @@ import re
 import time
 
 import pytest
+from itsdangerous import TimestampSigner
 
 import app as host
 from services import edof_sessions as edof
@@ -78,6 +79,10 @@ def test_no_automatic_resolution_of_duplicate_or_hidden_target():
 
 @pytest.fixture
 def site(monkeypatch,tmp_path):
+    # Keep the Flask client's signature clock separate from the simulated planning
+    # clock. Moving a test to 10:00 after noon otherwise invalidates its login.
+    clock = time.time
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: int(clock()))
     records=[local()]
     data=snapshot(remote(),remote("b",course="SSIAP 1 + SST",start="2099-01-03",registration="closed"))
     issued = []
@@ -346,6 +351,184 @@ def _paris(site):
 
 def _claim(ticket):
     return host.app.test_client().post(edof.CLAIM,json={"ticket":ticket},headers={"Authorization":"Bearer test-bridge"})
+
+
+def _march_retry(site, monkeypatch, *, both=False, legacy=False):
+    client, data, records, issued = site
+    records.append(local("march",date_debut="2099-03-16",catalogue_standard_start="2099-03-18",
+                         date_fin="2099-04-01",date_exam="2099-04-02"))
+    if not both:
+        data["rows"].append(remote("m",start="2099-03-18",end="2099-04-01",ref="MARCH"))
+    now = edof.datetime.now(edof.PARIS).replace(hour=10,minute=0,second=0,microsecond=0)
+    stamp = now.timestamp()
+    monkeypatch.setattr(time,"time",lambda:stamp)
+    data.update(checked=stamp,create_supported=True,daily_check=dict(operation="check",at=stamp))
+    data["history"][0]["at"] = stamp
+    with edof.connect(host) as db:
+        edof.edof_daily.set_mode(db,"sync","check")
+
+    def scan(seconds, *, result=None):
+        nonlocal stamp
+        stamp = now.timestamp()+seconds
+        if result:
+            data.update(checked=stamp,complete=result!="catalogue_partial",version=str(seconds))
+            data["history"].insert(0,dict(operation="check",code=result,at=stamp,message="Contrôle"))
+        edof.edof_daily.scan(host,edof,now+timedelta(seconds=seconds))
+        assert len(issued) <= 1
+        if issued:
+            return _claim(issued.pop()).json
+
+    def failure(intent, seconds, **fields):
+        event = dict(operation="create",code="catalogue_blocked",at=now.timestamp()+seconds,requested=stamp,
+                     automatic=True,sid=intent["sid"],model_key=intent["key"],ref=intent["reference"],
+                     start=intent["start"], end=intent["end"],message="Formulaire de duplication indisponible.")
+        event.update(fields)
+        data["history"].insert(0,event)
+
+    first = scan(0)
+    assert first["reference"]=="SSIAP1SSTPUGET20990316"
+    failure(first,20)
+    if legacy:
+        # A previous release marked the receipt unsent and released its hold before deployment.
+        with edof.connect(host) as db:
+            db.execute("UPDATE edof_auto_requests SET fingerprint='unsent:'||day||':'||fingerprint")
+            db.execute("DELETE FROM edof_create_holds")
+    return scan, failure, first
+
+
+@pytest.mark.parametrize("legacy",[True,False])
+def test_ssiap_continues_other_variant_then_reclaims_only_unsent_slot(site,monkeypatch,legacy):
+    client, data, records, issued = site
+    scan, fail, first = _march_retry(site,monkeypatch,both=True,legacy=legacy)
+    assert scan(40) is None
+    assert scan(60)=={"operation":"check"}
+    assert scan(62) is None
+    base = scan(95,result="catalogue_ready")
+    assert base["reference"]=="SSIAP1PUGET20990318" and base["key"]=="a"*32
+    assert base["sid"]==first["sid"] and base["end"]==first["end"]
+    data["rows"].append(remote("m",ref=base["reference"],start=base["start"],end=base["end"]))
+    data["history"].insert(0,dict(operation="create",sid=base["sid"],ref=base["reference"],
+        at=time.time(),code="catalogue_confirmed",automatic=True,start=base["start"],end=base["end"]))
+    assert scan(319) is None
+    html = client.get("/sessions/edof").json["html"]
+    assert "Nouvelle tentative 1/3" in html and "Formulaire de duplication indisponible" in html
+    retry = scan(320)
+    assert retry == dict(first,version="95")
+    assert scan(322) is None
+    # A missing receipt is not a preflight failure, even if a later read does not find it.
+    assert scan(950,result="catalogue_ready") is None
+    with edof.connect(host) as db:
+        assert db.execute("SELECT slot FROM edof_create_holds").fetchall()==[("march.sst",)]
+
+
+def test_three_bounded_delays_and_no_counter_reset_after_restart(site,monkeypatch):
+    client, data, records, issued = site
+    scan, fail, first = _march_retry(site,monkeypatch)
+    failed = 20
+    for delay in (300,900,1800):
+        assert scan(failed+33)=={"operation":"check"}
+        assert scan(failed+90,result="catalogue_ready") is None
+        assert scan(failed+delay-1) is None
+        intent = scan(failed+delay)
+        assert intent["reference"]==first["reference"]
+        failed += delay+45
+        fail(intent,failed)
+    assert scan(failed+35)=={"operation":"check"}
+    assert scan(failed+80,result="catalogue_ready") is None
+    assert scan(failed+4000,result="catalogue_ready") is None
+    assert "Trois nouvelles tentatives sans envoi" in client.get("/sessions/edof").json["html"]
+    with edof.connect(host) as db:
+        assert db.execute("SELECT failures FROM edof_create_retries").fetchall()==[(4,)]
+        assert db.execute("SELECT COUNT(*) FROM edof_auto_requests").fetchone()[0]==1
+
+
+@pytest.mark.parametrize("reason",["manual","uncertain","found","changed","excluded","offline",
+                                   "partial","other_model","duplicate_ref","mode","new_day","stale_receipt"])
+def test_no_retry_without_same_approval_complete_read_and_safe_receipt(site,monkeypatch,reason):
+    client, data, records, issued = site
+    scan, fail, first = _march_retry(site,monkeypatch)
+    if reason=="manual":
+        data["history"][0]["automatic"]=False
+    if reason=="uncertain":
+        data["history"][0]["code"]="catalogue_uncertain"
+    if reason=="stale_receipt":
+        data["history"][0]["requested"]-=180
+    assert scan(25) is None
+    if reason=="found":
+        data["rows"].append(dict(data["rows"][1],key="w"*32,ref="MANUAL",
+                                 start=first["start"],end=first["end"]))
+    if reason=="duplicate_ref":
+        data["rows"].append(remote("q",course="APS",ref=first["reference"].lower()))
+    if reason=="other_model":
+        data["rows"][1].update(key="t"*32,ref="OTHER")
+    if reason=="changed":
+        records[1]["date_fin"]="2099-03-31"
+    if reason=="offline":
+        data["online"]=False
+    if reason in ("excluded","mode"):
+        with edof.connect(host) as db:
+            if reason=="excluded":
+                edof.edof_daily.set_excluded(db,"march.sst",True)
+            else:
+                edof.edof_daily.set_mode(db,"dates","sync")
+    result = scan(86400 if reason=="new_day" else 400,
+                  result="catalogue_partial" if reason=="partial" else "catalogue_ready")
+    assert result in (None,{"operation":"check"})
+    assert not issued
+
+
+def test_uncertain_retry_never_reuses_previous_preflight_receipt(site,monkeypatch):
+    client, data, records, issued = site
+    scan, fail, first = _march_retry(site,monkeypatch)
+    assert scan(60)=={"operation":"check"}
+    attempt = scan(400,result="catalogue_ready")
+    fail(attempt,420,code="catalogue_uncertain")
+    assert scan(462)=={"operation":"check"}
+    assert scan(1600,result="catalogue_ready") is None
+    assert scan(2800,result="catalogue_ready") is None
+    with edof.connect(host) as db:
+        assert db.execute("SELECT COUNT(*) FROM edof_create_holds").fetchone()[0]==1
+
+
+def test_legacy_unsent_after_a_completed_unrelated_catchup(site,monkeypatch):
+    client, data, records, issued = site
+    scan, fail, first = _march_retry(site,monkeypatch,legacy=True,both=True)
+    with edof.connect(host) as db:
+        day = edof.datetime.fromtimestamp(time.time(),edof.PARIS).date().isoformat()
+        db.execute("""INSERT INTO edof_recovery(day,requested,plan,completed)
+            VALUES(?,?,'{"prior.base":{}}','{"prior.base":"reserved"}')""",(day,time.time()-7200))
+    assert scan(6600)=={"operation":"check"}
+    # A partial read must not permit either creation.
+    assert scan(6680,result="catalogue_partial") is None
+    assert scan(6901)=={"operation":"check"}
+    base = scan(7000,result="catalogue_ready")
+    assert base["reference"]=="SSIAP1PUGET20990318"
+    data["rows"].append(remote("m",ref=base["reference"],start=base["start"],end=base["end"]))
+    data["history"].insert(0,dict(operation="create",code="catalogue_confirmed",automatic=True,
+        sid=base["sid"],ref=base["reference"],start=base["start"],end=base["end"],at=time.time()))
+    assert scan(7150)==dict(first,version="7000")
+
+
+@pytest.mark.parametrize("reason",["closed","priority","stale","refused","absent_receipt"])
+def test_retry_windows_and_proof_before_releasing_hold(site,monkeypatch,reason):
+    client,data,records,issued=site
+    scan,fail,first=_march_retry(site,monkeypatch)
+    if reason in ("refused","absent_receipt"):
+        data["history"][0].update(code="catalogue_unavailable",unsent=reason=="refused")
+        assert scan(60)==({"operation":"check"} if reason=="refused" else None)
+        result=scan(400,result="catalogue_ready")
+        assert result==(dict(first,version="400") if reason=="refused" else None)
+        return
+    assert scan(60)=={"operation":"check"}
+    assert scan(90,result="catalogue_ready") is None
+    if reason=="stale":
+        assert scan(2000)=={"operation":"check"}
+        assert scan(2090,result="catalogue_ready")==dict(first,version="2090")
+    elif reason=="closed":
+        assert scan(9*3600,result="catalogue_ready") is None
+    else:
+        assert scan(7*3600+45*60,result="catalogue_ready") is None
+        assert scan(8*3600+6*60,result="catalogue_ready")==dict(first,version=str(8*3600+6*60))
 
 
 def _aps_with_history(site):

@@ -21,6 +21,7 @@ CODES = {"APS":"APS","A3P":"A3P","DIRIGEANT initial":"DESPINITIAL","SSIAP 1 + SS
 LOG = logging.getLogger(__name__)
 READBACK_LIMIT = 3
 READBACK_INTERVAL = 300
+CREATE_DELAYS = (5*60, 15*60, 30*60)
 
 
 def install(db):
@@ -35,6 +36,10 @@ def install(db):
         id INTEGER PRIMARY KEY CHECK(id=1), event REAL NOT NULL, attempts INTEGER NOT NULL, last_read REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_create_holds (
         slot TEXT PRIMARY KEY, ref TEXT NOT NULL, sent REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS edof_create_retries (
+        slot TEXT NOT NULL, day TEXT NOT NULL, fingerprint TEXT NOT NULL, model TEXT NOT NULL,
+        failed REAL NOT NULL, failures INTEGER NOT NULL, message TEXT NOT NULL,
+        PRIMARY KEY(slot,day))""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_plan_reads (
         id INTEGER PRIMARY KEY CHECK(id=1), plan TEXT NOT NULL, attempts INTEGER NOT NULL, last_read REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_local_log (
@@ -124,12 +129,12 @@ def creation_model(local, catalogue, today, templates):
     target = upcoming[0]
     proposed = reference(local).casefold()
     for row in catalogue:
+        if row["ref"].casefold() == proposed:
+            return None, "La référence proposée existe déjà sur EDOF."
         if row["course"] != local["course"] or row["city"] not in ("", local["city"]):
             continue
         if not row["city"] or not row["start"] or not row["end"] or row["end"] < row["start"]:
             return None, "Le centre ou les dates d’une fiche EDOF restent à vérifier."
-        if row["ref"].casefold() == proposed:
-            return None, "La référence proposée existe déjà sur EDOF."
         if row["start"] == local["start"] or row["end"] in (local["end"], local.get("exam")):
             return None, "Une fiche EDOF reprend déjà une de ces dates."
         if row["end"] >= today and (row["offer"], row["action"]) != (target["offer"], target["action"]):
@@ -156,6 +161,8 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
         r["in_scope"] = not r["excluded"] and in_scope(r, internal, included)
         r["creation_hold"] = (holds or {}).get(r["slot"]) if not r["remote"] else None
         r["pending"]=bool(view["busy"] and view["last"].get("sid")==r["sid"] and
+                          (view["last"].get("operation")!="create" or
+                           (view["last"].get("start"), view["last"].get("end")) == (r["start"], r["end"])) and
                           view["last"].get("operation") in ("create","update","open","close","delete"))
         if r["excluded"]:
             r.update(tone="excluded",status="Exclue du contrôle",operations=[],options=[])
@@ -189,7 +196,7 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
                 remote["state"] not in ("archivee","brouillon") and (r["linked"] or r["previous"])):
             r["planned"]="update"
         if policy == "sync" and r["models"]:
-            r["creation_model"], r["creation_note"] = creation_model(r, siblings, today, r["models"])
+            r["creation_model"], r["creation_note"] = creation_model(r, catalogue, today, r["models"])
             if r["creation_model"]:
                 r["planned"] = "create"
         # A stale comparison may trigger a new read, never an EDOF write.
@@ -230,6 +237,13 @@ def reservation(row,intent,model=None):
                  intent["start"],intent["end"],intent.get("reference"))).encode()).hexdigest()
 
 
+def no_create_sent(event):
+    """Only explicit pre-dispatch failures. A timeout alone is never permission to retry."""
+    return event.get("operation") == "create" and (
+        event.get("code") in ("catalogue_stale", "catalogue_blocked", "catalogue_offline", "catalogue_expired")
+        or (event.get("code") == "catalogue_unavailable" and event.get("unsent") is True))
+
+
 def reconcile_creations(db, view):
     """A missing row after a send is not permission to create it a second time.
 
@@ -243,10 +257,9 @@ def reconcile_creations(db, view):
         remote = row.get("remote")
         observed = (view["current"] and view["complete"] and view["checked"] > sent
                     and remote and remote["ref"] == ref)
-        unsent = any(event.get("operation") == "create" and event.get("sid") == row["sid"]
+        unsent = any(no_create_sent(event) and event.get("sid") == row["sid"]
                      and event.get("ref") == ref and event.get("at", 0) >= sent
-                     and event.get("code") in ("catalogue_stale", "catalogue_blocked",
-                                              "catalogue_offline", "catalogue_expired")
+                     and event.get("requested", sent) >= sent - 2
                      for event in view["history"])
         if observed or unsent:
             db.execute("DELETE FROM edof_create_holds WHERE slot=? AND sent=?", (slot, sent))
@@ -255,13 +268,13 @@ def reconcile_creations(db, view):
 def record_unsent(db,view):
     """Release only requests explicitly stopped BEFORE submission on EDOF.
 
-    Keep the unique reservation for the whole Paris day. A later day still
-    requires a new complete catalogue, the unchanged slot and a certain match.
-    Missing, interrupted, successful and uncertain replies remain reserved.
+    Keep the unique reservation for the whole Paris day. Only the matching
+    unsent creation can reclaim it. Never reset a missing or uncertain receipt.
     """
     for event in view["history"]:
-        if (not event.get("automatic") or event.get("operation") not in ("update","create")
-                or event.get("code") not in ("catalogue_stale","catalogue_blocked","catalogue_offline")
+        failed_update = event.get("operation") == "update" and event.get("code") in (
+            "catalogue_stale", "catalogue_blocked", "catalogue_offline")
+        if (not event.get("automatic") or not (no_create_sent(event) or failed_update)
                 or not event.get("ref") or not event.get("sid") or not event.get("at")):
             continue
         matching=[r for r in view["items_by_slot"].values()
@@ -275,16 +288,93 @@ def record_unsent(db,view):
         if expected!=event["ref"]:
             continue
         day=datetime.fromtimestamp(event["at"],PARIS).date().isoformat()
+        if event["operation"] == "create":
+            failed = event["at"]
+            fp = reservation(row, dict(operation="create", reference=expected,
+                                       start=row["start"], end=row["end"]))
+            # Also recover a preflight that the previous release already marked unsent.
+            request = db.execute("""SELECT started FROM edof_auto_requests WHERE slot=? AND day=?
+                AND kind='create' AND fingerprint IN (?,?)""",
+                (row["slot"],day,fp,f"unsent:{day}:{fp}")).fetchone()
+            if (not request or not failed-600 <= request[0] <= failed
+                    or event.get("requested", failed) < request[0]-2):
+                continue
+            if event.get("model_key"):
+                db.execute("""INSERT INTO edof_create_retries VALUES(?,?,?,?,?,1,?)
+                    ON CONFLICT(slot,day) DO UPDATE SET failed=excluded.failed,
+                    failures=failures+1, message=excluded.message
+                    WHERE failed<excluded.failed AND fingerprint=excluded.fingerprint
+                    AND model=excluded.model""",
+                    (row["slot"],day,fp,event["model_key"],failed,event.get("message") or "Aucun envoi à EDOF."))
         db.execute("""UPDATE edof_auto_requests SET fingerprint='unsent:' || day || ':' || fingerprint
                    WHERE slot=? AND day=? AND kind=? AND started<=? AND started>=?
                      AND fingerprint NOT LIKE 'unsent:%'""",
                    (row["slot"],day,event["operation"],event["at"],event["at"]-600))
 
 
+def retry_states(db, view, now):
+    """Rebuild the queue from proven failures. A successful or pending send has no unsent marker."""
+    day = datetime.fromtimestamp(now, PARIS).date().isoformat()
+    view["next_retry"] = None
+    if view["policy"] != "sync":
+        return
+    batch = view.get("catchup") or {}
+    for slot, fp, model, failed, count, reason in db.execute("""
+            SELECT r.slot,r.fingerprint,r.model,r.failed,r.failures,r.message
+            FROM edof_create_retries r JOIN edof_auto_requests a USING(slot,day)
+            WHERE r.day=? AND a.kind='create' AND a.started<=r.failed
+              AND a.fingerprint='unsent:' || r.day || ':' || r.fingerprint""", (day,)):
+        row = view["items_by_slot"].get(slot)
+        if (not row or not row["in_scope"] or row["remote"] or row["creation_hold"] or row["linked"]
+                or (slot in batch.get("slots", ()) and slot not in batch.get("retry_slots", ()))):
+            continue
+        intent = dict(operation="create", reference=reference(row), start=row["start"], end=row["end"])
+        if fp != reservation(row,intent):
+            continue
+        due = failed + CREATE_DELAYS[count-1] if 1 <= count <= len(CREATE_DELAYS) else None
+        if due:
+            local = datetime.fromtimestamp(due, PARIS)
+            if 17*60+40 <= local.hour*60+local.minute < 18*60+5:
+                due = local.replace(hour=18,minute=5,second=0,microsecond=0).timestamp()
+        state = dict(failed=failed, attempt=count, due=due, message=reason, ready=False,
+                     deferred=bool(due and datetime.fromtimestamp(max(due,now),PARIS).hour >= 19))
+        row["retry"] = state
+        if row["planned"] == "create" and row["creation_model"]["key"] != model:
+            row.update(creation_note="Le modèle EDOF a changé depuis la tentative.", planned="", automatic="")
+            continue
+        if not due or state["deferred"] or row["planned"] != "create":
+            continue
+        state["ready"] = now >= due and view["checked"] > failed
+        if view["next_retry"] is None or due < view["next_retry"]["due"]:
+            view["next_retry"] = state
+
+
+def reserve_retry(db, row, intent, day, fingerprint, checked, now):
+    """Called under BEGIN IMMEDIATE. Consume exactly one failed attempt before issuing the ticket."""
+    state = row.get("retry")
+    if not state or intent["operation"] != "create" or not state["ready"]:
+        return False
+    count = state["attempt"]
+    if not 1 <= count <= len(CREATE_DELAYS) or checked <= state["failed"] or now < state["failed"] + CREATE_DELAYS[count-1]:
+        return False
+    return bool(db.execute("""UPDATE OR IGNORE edof_auto_requests SET fingerprint=?,started=?
+        WHERE day=? AND slot=? AND fingerprint=? AND kind='create' AND started<=?
+          AND NOT EXISTS (SELECT 1 FROM edof_create_holds WHERE slot=?)
+          AND EXISTS (SELECT 1 FROM edof_create_retries WHERE day=? AND slot=? AND fingerprint=?
+                      AND model=? AND failed=? AND failures=?)""",
+        (fingerprint,now,day,row["slot"],f"unsent:{day}:{fingerprint}",state["failed"],row["slot"],
+         day,row["slot"],fingerprint,intent["key"],state["failed"],count)).rowcount)
+
+
 def unconfirmed_change(view):
     """Keep the original event across retries. A successful read ends the chain."""
     for event in view["history"]:
         if event.get("operation") != "check":
+            # The next operation must be a complete independent read, even when
+            # the failed creation is not due yet. This frees the other sessions.
+            if (event.get("automatic") and no_create_sent(event) and event.get("at")
+                    and view["policy"] == "sync"):
+                return event
             if (event.get("operation") in ("create", "update") and
                     event.get("code") == "catalogue_uncertain" and event.get("at")):
                 return event
@@ -311,7 +401,7 @@ def readback_state(db, view, now):
                    change["operation"] == "create" and r["start"] == change.get("start")
                    and r["end"] == change.get("end")) or
                    (r["remote"] and r["remote"]["ref"] == change.get("ref")))]
-    return dict(change=change, scheduled=scheduled, due=due, attempts=attempts,
+    return dict(change=change, scheduled=scheduled, due=due, attempts=attempts, unsent=no_create_sent(change),
                 target=matches[0] if len(matches) == 1 else None)
 
 
@@ -337,7 +427,8 @@ def reserve_plan_read(db, view, today):
             or time.time()-view["last"].get("at", 0) < 32):
         return False
     handled = (view.get("catchup") or {}).get("slots", set())
-    candidates = [row for row in view["items_by_slot"].values() if row["planned"] and row["slot"] not in handled]
+    candidates = [row for row in view["items_by_slot"].values() if row["planned"] and
+                  (row["slot"] not in handled or row.get("retry"))]
     if not candidates:
         return False
     db.execute("BEGIN IMMEDIATE")
@@ -349,6 +440,10 @@ def reserve_plan_read(db, view, today):
             continue
         intent = plan_details(row,row["planned"])
         fp = reservation(row, intent)
+        if row.get("retry"):
+            if row["retry"]["ready"]:
+                pending.append(fp + ":" + str(row["retry"]["attempt"]))
+            continue
         if db.execute("""SELECT 1 FROM edof_auto_requests WHERE fingerprint IN (?,?)
                       OR (slot=? AND day=?)""", (fp, reservation(row,intent,intent["key"]),
                                                 row["slot"], today)).fetchone():
@@ -408,10 +503,10 @@ def scan(services,api,now):
         return
     if view["last"].get("code") not in ("catalogue_ready","catalogue_confirmed"):
         return
-    rows=sorted(view["items_by_slot"].values(),key=lambda r:(r["automatic"]!="update", r["start"],r["slot"]))
+    rows=sorted(view["items_by_slot"].values(),key=lambda r:(bool(r.get("retry")), r["automatic"]!="update", r["start"],r["slot"]))
     handled=(view.get("catchup") or {}).get("slots",set())
     for row in rows:
-        if row["slot"] in handled:
+        if row["slot"] in handled and not row.get("retry"):
             continue
         intent=automatic_intent(row,data["version"])
         if not intent:
@@ -425,11 +520,14 @@ def scan(services,api,now):
                     "SELECT 1 FROM edof_auto_requests WHERE fingerprint=?",
                     (reservation(row,intent,intent["key"]),)).fetchone():
                 continue
-            if not db.execute("INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)",
+            if row.get("retry"):
+                if not reserve_retry(db,row,intent,today,fingerprint,view["checked"],time.time()):
+                    continue
+            elif not db.execute("INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)",
                               (fingerprint,row["slot"],today,intent["operation"],time.time())).rowcount:
                 continue
         api.issue(services,intent,row["slot"],row["revision"])
-        LOG.info("EDOF_AUTO queued operation=%s",intent["operation"])
+        LOG.info("EDOF_AUTO queued operation=%s retry=%s",intent["operation"],(row.get("retry") or {}).get("attempt",0))
         return
 
 

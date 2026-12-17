@@ -294,6 +294,7 @@ def current_view(services):
     edof_daily.decorate(view,data,excluded,policy,now,holds=holds,internal=internal,included=included)
     with closing(connect(services)) as db,db:
         edof_recovery.decorate(db,view,data,now)
+        edof_daily.retry_states(db,view,now)
         view["readback"]=edof_daily.readback_state(db,view,datetime.fromtimestamp(now,PARIS))
         if view["readback"]:
             view["readback"]["seen"] = dates_seen(view,view["readback"]["change"])

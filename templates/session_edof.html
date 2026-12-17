@@ -2,7 +2,7 @@
   {{ start|datefr if start else 'À définir' }}{% if end %} au {{ end|datefr }}{% endif %}
 {%- endmacro %}
 {% macro badge(r) -%}
-  {% if not view.current and not r.excluded and view.readback and view.readback.target and view.readback.target.slot == r.slot %}
+  {% if not view.current and not r.excluded and view.readback and not view.readback.unsent and view.readback.target and view.readback.target.slot == r.slot %}
     <span class="cn-badge cn-warn">{{ 'Création' if view.readback.change.operation == 'create' else 'Modification' }} à confirmer</span>
   {% elif r.previously_seen %}
     <span class="cn-badge cn-new">Présente au dernier contrôle complet</span>
@@ -12,6 +12,14 @@
     <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
   {% endif %}
   {% if r.pending %}<small>Traitement en cours sur EDOF</small>{% endif %}
+  {% if r.retry and not r.pending %}
+    <small>{{ r.retry.message }}</small>
+    {% if not r.retry.due %}<small>Trois nouvelles tentatives sans envoi. Vérifie le modèle sur EDOF.</small>
+    {% elif r.retry.deferred %}<small>Prochain contrôle demain dès 7 h.</small>
+    {% elif not r.creation_note and r.planned %}
+      <small>Nouvelle tentative {{ r.retry.attempt }}/3 · {% if not view.online %}à la reconnexion, {% endif %}au plus tôt le {{ stamp(r.retry.due) }}, après contrôle des doublons.</small>
+    {% endif %}
+  {% endif %}
   {% if r.creation_note %}<small>Création automatique suspendue. {{ r.creation_note }}</small>{% endif %}
   {% if r.creation_hold and not r.excluded and not r.pending %}<small>{{ r.creation_hold }} · Aucun nouvel envoi automatique</small>{% endif %}
 {%- endmacro %}
@@ -80,6 +88,10 @@
     {% call timing('Prochaine vérification', 'En cours' if view.busy else ('Automatique' if view.online else 'À la reconnexion'), 'waiting', 'calendar') %}
       Le catalogue sera relu sans renvoyer la demande.
     {% endcall %}
+  {% elif view.next_retry %}
+    {% call timing('Nouvelle tentative', 'À la reconnexion' if not view.online else ('Après contrôle' if view.next_retry.ready else stamp(view.next_retry.due)), 'waiting', 'calendar') %}
+      Création {{ view.next_retry.attempt }}/3 · Après vérification du catalogue
+    {% endcall %}
   {% else %}
     {{ next_run(next_sync, edof=true) }}
   {% endif %}
@@ -105,7 +117,7 @@
     {% elif batch.left %}
       <span class="cn-diff">{{ 'Contrôle complet requis' if batch.exhausted and (not view.complete or not view.current or view.previous_read) else 'Reprise programmée' }} · {{ batch.left }} sur {{ batch.total }} à traiter avant 19 h · Priorité aux déclarations de 17 h 40 à 18 h 05</span>
       <button type="button" class="cn-ref ed-manage" data-ed-manage="cancel_catchup">Annuler la reprise</button>
-    {% else %}<span>Reprise du jour · {{ batch.total }} examinés{% if batch.skipped %} · {{ batch.skipped }} sans envoi{% endif %} · Voir l’historique</span>{% endif %}
+    {% else %}<span>Reprise du jour · {{ batch.total }} parcours examiné{{ 's' if batch.total != 1 }}{% if batch.skipped %} · {{ batch.skipped }} sans envoi{% endif %} · Voir l’historique</span>{% endif %}
   {% elif view.proposed_batch %}
     <button type="button" class="cn-ref ed-manage" data-ed-manage="catchup">Programmer la reprise</button>
   {% endif %}
@@ -116,9 +128,11 @@
     {% if view.readback %}
       {% set retry = view.readback %}
       {% if retry.target %}<strong>{{ retry.target.label }} · {{ cities.get(retry.target.city, 'Centre à préciser') }} · {{ period(retry.change.start, retry.change.end) }}</strong> · {% endif %}
-      {% if retry.seen %}La fiche est présente sur EDOF aux dates prévues. Le relevé du catalogue reste partiel.
+      {% if retry.unsent %}{{ retry.change.message }}
+      {% elif retry.seen %}La fiche est présente sur EDOF aux dates prévues. Le relevé du catalogue reste partiel.
       {% else %}{{ 'Création' if retry.change.operation == 'create' else 'Modification' }} en attente d’une nouvelle lecture du catalogue.{% endif %}
       {% if view.busy %}Vérification en cours.
+      {% elif retry.scheduled and retry.unsent %}Le catalogue sera relu{{ ' dès la reconnexion à EDOF' if not view.online }} avant de poursuivre les autres sessions.
       {% elif retry.scheduled %}La plateforme vérifiera automatiquement le résultat{{ ' dès la reconnexion à EDOF' if not view.online }}.
       {% else %}Prochain contrôle quotidien dès 7 h.{% endif %}
       {% if not view.current %}Les autres lignes affichent le dernier contrôle disponible.{% endif %}
@@ -168,7 +182,7 @@
             {% if r.in_scope and view.policy != 'check' %}<small>Session interne · Synchronisation EDOF active</small>
             {% else %}<small>Gestion Stagiaires uniquement{% if not r.excluded %} · EDOF en lecture seule pour le suivi automatique{% endif %}</small>{% endif %}
           {% endif %}
-          {% if r.planned and not r.creation_hold and not r.pending %}
+          {% if r.planned and not r.creation_hold and not r.pending and not r.retry %}
             {% if r.creation_model %}<small>Création automatique prévue après vérification · Modèle {{ r.creation_model.ref }}</small>
             {% else %}<small>Correction automatique sous réserve du contrôle EDOF</small>{% endif %}
           {% endif %}
@@ -248,6 +262,7 @@
     <input type="hidden" name="previous" value="{{ view.policy }}">
     <input type="hidden" name="prior_internal" value="{{ view.internal }}">
     <p>Chaque jour dès 7 h, heure de Paris, la plateforme compare le planning au catalogue EDOF. Si une création ou une correction reste à confirmer, elle relit le catalogue sans renvoyer la demande.</p>
+    <p>Si la création automatique échoue avant l’envoi, la plateforme relit le catalogue et poursuit les autres sessions. Elle réessaie après 5, puis 15, puis 30 minutes, uniquement si la fiche est toujours absente et le modèle inchangé. Les envois s’arrêtent à 19 h.</p>
     <fieldset class="ed-mode-options">
       <legend>Traitement de toutes les formations à venir</legend>
       {% for key,label in view.modes.items() %}

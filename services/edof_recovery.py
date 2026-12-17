@@ -55,6 +55,7 @@ def decorate(db,view,data,now):
         plan=json.loads(job[1])
         done=json.loads(job[2])
         view["catchup"]=dict(requested=job[0],slots=set(plan),left=len(plan)-len(done),total=len(plan),cancelled=bool(job[4]),
+                             retry_slots=set() if job[4] else {s for s,v in done.items() if v=="reserved"},
                              exhausted=job[3]>=3,skipped=sum(v=="skip" for v in done.values()))
         return
     if (not view["current"] or view["busy"] or view["policy"]=="check" or clock.hour>=19
@@ -139,10 +140,18 @@ def scan(services,api,now,data,view):
                 if any(d!=day or not fp.startswith("unsent:") for d,fp in previous):
                     done[slot]="skip"
                     continue
-                # A separately confirmed catch-up can follow a previous
-                # preflight refusal today. Preserve the daily uniqueness lock.
-                db.execute("""INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)""",
-                           (fingerprint,slot,day,intent["operation"],time.time()))
+                # Claim the same daily lock even for a separately confirmed
+                # catch-up. The old unsent receipt must not unlock this new attempt.
+                if previous:
+                    claimed = db.execute("""UPDATE OR IGNORE edof_auto_requests SET fingerprint=?,started=?,kind=?
+                        WHERE slot=? AND day=? AND fingerprint LIKE 'unsent:%'""",
+                        (fingerprint,time.time(),intent["operation"],slot,day)).rowcount
+                else:
+                    claimed = db.execute("""INSERT OR IGNORE INTO edof_auto_requests VALUES(?,?,?,?,?)""",
+                               (fingerprint,slot,day,intent["operation"],time.time())).rowcount
+                if not claimed:
+                    done[slot]="skip"
+                    continue
                 done[slot]="reserved"
                 pending=(intent,slot,r["revision"])
                 break

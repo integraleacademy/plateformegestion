@@ -54,7 +54,9 @@
       }
       group.append(...rows);
       group.hidden = !total;
-      group.querySelector('.ed-period th').textContent = group.dataset.edPeriod + ' · ' + total + ' parcours';
+      if (!group.hasAttribute('data-ed-excluded')) {
+        group.querySelector('.ed-period th').textContent = group.dataset.edPeriod + ' · ' + total + ' parcours';
+      }
     }
   }
 

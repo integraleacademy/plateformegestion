@@ -55,9 +55,8 @@
 {% for family in [''] + families %}
 {% set subset = upcoming|selectattr('family', 'equalto', family)|list if family else upcoming %}
 {% set ok = subset|selectattr('tone','equalto','ok')|list|length %}
-{% set excluded = subset|selectattr('excluded')|list|length %}
 {% set seen = subset|selectattr('previously_seen','defined')|list|length %}
-{% set todo = subset|length-ok-excluded-seen %}
+{% set todo = subset|length-ok-seen %}
 <template data-ed-head="{{ family }}">
   {% if rows %}
     <span class="cn-stat cn-all"><strong>{{ subset|length }}</strong> à venir</span>
@@ -65,10 +64,9 @@
       {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</span>{% endif %}
       {% if seen %}<span class="cn-stat cn-all"><strong>{{ seen }}</strong> présent{{ 's' if seen != 1 }} au dernier contrôle complet</span>{% endif %}
       {% if todo %}<span class="cn-stat cn-warn"><strong>{{ todo }}</strong> {{ 'à vérifier' if view.complete else ('non confirmé' if todo == 1 else 'non confirmés') }}</span>{% endif %}
-    {% elif subset|length > excluded %}
+    {% elif subset %}
       <span class="cn-stat cn-warn">{{ 'Contrôle en cours' if view.busy else ('Catalogue à relire' if view.checked else 'En attente du premier contrôle') }}</span>
     {% endif %}
-    {% if excluded %}<span class="cn-stat cn-excluded"><strong>{{ excluded }}</strong> hors contrôle</span>{% endif %}
     <button type="button" data-ed-toggle {% if request.args.get('statut') %}data-ed-filter="toggle" {% endif %}aria-expanded="false" aria-controls="ed-detail" class="cn-toggle">Voir le détail ↓</button>
   {% endif %}
 </template>
@@ -169,12 +167,12 @@
 </div>
 {% else %}<p class="ed-empty">Aucun parcours EDOF à afficher.</p>{% endif %}
 <div class="cn-body" id="ed-detail" hidden>
-  <p class="cn-legend">Le filtre change uniquement l’affichage. Le contrôle quotidien couvre toutes les formations à venir. Les parcours SSIAP 1 avec et sans SST sont comptés séparément.</p>
+  <p class="cn-legend">Le filtre change uniquement l’affichage. Seuls les parcours suivis sont comptés. Les parcours hors contrôle restent accessibles en bas du tableau.</p>
   <table aria-label="Parcours EDOF par période">
     <thead><tr><th>Parcours et centre</th><th>Planning</th><th>Catalogue EDOF</th><th>Actions sur EDOF</th></tr></thead>
-    {% for key, label in [('a-venir','À venir'),('incomplet','Planning incomplet'),('en-cours','En cours')] if groups[key] %}
-    <tbody data-ed-period="{{ label }}">
-      <tr class="ed-period"><th scope="rowgroup" colspan="4">{{ label }} · {{ groups[key]|length }} parcours</th></tr>
+    {% for key, label in [('a-venir','À venir'),('incomplet','Planning incomplet'),('en-cours','En cours'),('hors-controle','Parcours hors contrôle')] if groups[key] %}
+    <tbody data-ed-period="{{ label }}"{% if key == 'hors-controle' %} data-ed-excluded{% endif %}>
+      <tr class="ed-period"><th scope="rowgroup" colspan="4">{{ label }}{% if key != 'hors-controle' %} · {{ groups[key]|length }} parcours{% endif %}</th></tr>
       {% for r in groups[key] %}
       <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.tone }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}">
         <th scope="row">
@@ -289,8 +287,7 @@
   {% set active = group|rejectattr('excluded')|list %}
   {% set issues = active|rejectattr('tone','equalto','ok')|list %}
   {% set missing = issues|selectattr('tone','equalto','bad')|list %}
-  {% set excluded = group|selectattr('excluded')|list %}
-  {% set target = (missing or issues or excluded or group)|first %}
+  {% set target = (missing or issues or active or group)|first %}
   {% if not active %}
     {% set tone, label = 'muted', 'EXCLU' %}
   {% elif view.busy %}
@@ -300,13 +297,11 @@
   {% elif view.previous_read or not view.current %}
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
   {% elif missing %}
-    {% set tone, label = 'bad', 'INTROUVABLE' if missing|length == group|length else 'À VÉRIFIER' %}
+    {% set tone, label = 'bad', 'INTROUVABLE' if missing|length == active|length else 'À VÉRIFIER' %}
   {% elif issues and issues|selectattr('previously_seen','defined')|list|length == issues|length %}
     {% set tone, label = 'new', 'RELEVÉ PARTIEL' %}
   {% elif issues %}
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
-  {% elif excluded %}
-    {% set tone, label = 'muted', 'PARTIEL' %}
   {% else %}
     {% set tone, label = 'ok', 'OK' %}
   {% endif %}

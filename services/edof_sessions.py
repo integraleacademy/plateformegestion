@@ -466,14 +466,18 @@ def register(app, services):
                 groups = {"a-venir": [], "incomplet": [], "en-cours": []}
                 rows = sorted((r for r in view["items_by_slot"].values() if periods[r["sid"]] in groups),
                               key=lambda row: (row["start"], row["label"]))
+                # Exclusions belong to individual pathways, not to the whole
+                # planning session. Keep them accessible outside all totals.
+                groups["hors-controle"] = []
                 for row in rows:
                     row["family"] = row["label"].removesuffix(" + SST")
-                    groups[periods[row["sid"]]].append(row)
+                    key = "hors-controle" if row["excluded"] else periods[row["sid"]]
+                    groups[key].append(row)
                 families = sorted({row["family"] for row in rows}, key=lambda name: (name != "APS", name))
-                checked_rows = [r for r in groups["a-venir"] if not r["excluded"]]
-                all_ok = bool(checked_rows) and all(r["tone"] == "ok" for r in checked_rows)
+                upcoming = groups["a-venir"]
+                all_ok = bool(upcoming) and all(r["tone"] == "ok" for r in upcoming)
                 response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
-                    groups=groups, upcoming=groups["a-venir"], families=families, all_ok=all_ok,
+                    groups=groups, upcoming=upcoming, families=families, all_ok=all_ok,
                     change=last_catalogue_change(view),
                     next_sync=sync_timing.edof_window(now, view["daily_check"]),
                     cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,

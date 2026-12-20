@@ -1,3 +1,4 @@
+from contextlib import closing
 from copy import deepcopy
 from datetime import timedelta
 from html import unescape
@@ -303,16 +304,51 @@ def test_edof_badge_requires_all_pathways_to_be_confirmed(site):
     assert 'EDOF OK' not in missing and not issued
 
 
-def test_edof_badge_points_to_excluded_pathway_if_other_is_confirmed(site):
+@pytest.mark.parametrize("excluded,kept", [("sst", "base"), ("base", "sst")])
+def test_edof_badge_and_totals_only_use_checked_pathways(site, excluded, kept):
     client, data, _, issued = site
     data["rows"][1]["registration"] = "open"
-    row = edof.current_view(host)[1]["items_by_slot"]["demo.base"]
-    response = client.post("/sessions/edof", data=dict(operation="exclude", slot=row["slot"],
-                           revision=row["revision"], csrf="valid", confirmed="yes"))
-    assert response.status_code == 200
+    row = edof.current_view(host)[1]["items_by_slot"]["demo." + excluded]
+    fields = dict(slot=row["slot"], revision=row["revision"], csrf="valid", confirmed="yes")
+    assert client.post("/sessions/edof", data=dict(fields, operation="exclude")).status_code == 200
     html = client.get("/sessions/edof").json["html"]
-    assert 'href="#edof-demo.base" data-ed-show' in html and '>EDOF PARTIEL</a>' in html
-    assert 'EDOF OK' not in html and not issued
+    assert f'href="#edof-demo.{kept}" data-ed-show' in html and '>EDOF OK</a>' in html
+    assert 'EDOF PARTIEL' not in html and 'À venir · 1 parcours' in html
+    assert html.count('<strong>1</strong> à venir') == 2  # Overall and SSIAP 1
+    assert html.count('<strong>1</strong> conforme') == 2
+    assert 'cn-stat cn-excluded' not in html and 'Parcours hors contrôle ·' not in html
+    upcoming, outside = html.split('<tbody data-ed-period="Parcours hors contrôle" data-ed-excluded>')
+    assert f'id="edof-demo.{kept}"' in upcoming and f'id="edof-demo.{excluded}"' in outside
+    assert 'Réintégrer au contrôle' in outside
+    assert client.post("/sessions/edof", data=dict(fields, operation="include")).status_code == 200
+    restored = client.get("/sessions/edof").json["html"]
+    assert restored.count('<strong>2</strong> à venir') == 2 and 'À venir · 2 parcours' in restored
+    assert 'data-ed-excluded' not in restored and not issued
+
+
+def test_exclusions_leave_only_checked_periods_and_families(site):
+    client, _, records, issued = site
+    records.extend([local("aps", formation="APS"),
+                    local("current", formation="APS", date_debut="2020-01-01"),
+                    local("missing", formation="APS", date_debut="")])
+    with closing(edof.connect(host)) as db, db:
+        for slot in ("demo.sst", "demo.base", "current.base", "missing.base"):
+            edof.edof_daily.set_excluded(db, slot, True)
+    html = client.get("/sessions/edof").json["html"]
+    main = html.split('</template>', 1)[0]
+    assert '<strong>1</strong> à venir' in main and '<strong>1</strong> à vérifier' in main
+    family = html.split('<template data-ed-head="SSIAP 1">')[1].split('</template>', 1)[0]
+    assert '<strong>0</strong> à venir' in family and 'à vérifier' not in family
+    assert 'data-ed-period="En cours"' not in html and 'data-ed-period="Planning incomplet"' not in html
+    assert html.count('data-ed-tone="excluded"') == 4 and '>EDOF EXCLU</a>' in html
+    assert 'Tous les parcours contrôlés sont conformes.' not in html and not issued
+
+    with closing(edof.connect(host)) as db, db:
+        edof.edof_daily.set_excluded(db, "aps.base", True)
+    html = client.get("/sessions/edof").json["html"]
+    assert '<strong>0</strong> à venir' in html.split('</template>', 1)[0]
+    assert 'data-ed-period="À venir"' not in html and 'data-ed-excluded' in html
+    assert 'Tous les parcours contrôlés sont conformes.' not in html and not issued
 
 
 def test_family_summary_keeps_local_distribution_separate_from_edof(site):

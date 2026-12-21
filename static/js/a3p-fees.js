@@ -68,6 +68,56 @@
   const list = byId('trips');
   const rate = Number(form.dataset.rate);
   const trips = () => all(list, '.trip');
+  // Keep the files on the trip itself so adding another photo, editing an amount
+  // or removing a preceding trip never drops or mixes up supporting documents.
+  const receipts = new WeakMap();
+  function bindReceipts(card) {
+    const box = card.querySelector('[data-receipts]');
+    const limit = Number(box.dataset.limit);
+    const chosen = [];
+    receipts.set(card, chosen);
+    const error = box.querySelector('.proof-error');
+    const picker = box.querySelector('[data-picker=files]');
+    const files = box.querySelector('.proof-list');
+    const render = () => {
+      files.replaceChildren();
+      box.querySelector('[data-count]').textContent = chosen.length + ' / ' + limit;
+      box.querySelector('.actions').hidden = chosen.length >= limit;
+      chosen.forEach((file, i) => {
+        const row = document.createElement('li');
+        const filename = document.createElement('span');
+        filename.textContent = (i+1) + '. ' + file.name;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'quiet';
+        remove.textContent = 'Retirer';
+        remove.setAttribute('aria-label', 'Retirer le justificatif ' + (i+1) + ' · ' + file.name);
+        remove.addEventListener('click', () => {
+          chosen.splice(i,1);
+          error.hidden = true;
+          render();
+          picker.focus();
+        });
+        row.append(filename,remove);
+        files.append(row);
+      });
+      calculate();
+    };
+    for (const input of all(box, '[data-picker]')) {
+      input.addEventListener('change', () => {
+        const added = Array.from(input.files);
+        input.value = '';
+        error.hidden = true;
+        if (chosen.length + added.length > limit) {
+          error.textContent = 'Sélectionnez au maximum ' + (limit - chosen.length) + ' pièce(s) supplémentaire(s).';
+          error.hidden = false;
+          return;
+        }
+        chosen.push(...added);
+        render();
+      });
+    }
+  }
   const formatMoney = new Intl.NumberFormat('fr-FR', {style:'currency',currency:'EUR'});
   const euros = n => formatMoney.format(n / 100);
   const km = n => (n / 10).toLocaleString('fr-FR') + ' km';
@@ -100,11 +150,11 @@
       const t = number(field('toll'),2);
       const p = number(field('parking'),2);
       const tickets = card.querySelector('[data-receipts]');
-      tickets.hidden = !(t+p);
-      const files = tickets.querySelector('input');
-      files.disabled = tickets.hidden;
-      files.required = !tickets.hidden;
-      files.setCustomValidity(files.files.length > 10 ? 'Maximum de 10 justificatifs par trajet.' : '');
+      const missing = t+p > 0 && !receipts.get(card).length;
+      tickets.querySelector('[data-needed]').hidden = !missing;
+      const picker = tickets.querySelector('[data-picker=files]');
+      picker.setAttribute('aria-required', String(missing));
+      picker.setCustomValidity(missing ? 'Joignez un justificatif pour les frais de ce trajet.' : '');
       card.querySelector('[data-length]').textContent = km(length);
       card.querySelector('[data-subtotal]').textContent = euros(reimbursement + t + p);
       distance += length;
@@ -127,8 +177,9 @@
     const block = byId('trip-template').content.cloneNode(true);
     list.append(block);
     const card = list.lastElementChild;
+    bindReceipts(card);
     card.querySelector('.remove').addEventListener('click', () => {
-      if (all(card,'input').some(input => input.value) && !window.confirm('Retirer ce trajet et ses justificatifs ?')) return;
+      if ((receipts.get(card).length || all(card,'input').some(input => input.value)) && !window.confirm('Retirer ce trajet et ses justificatifs ?')) return;
       card.remove();
       calculate();
     });
@@ -189,6 +240,7 @@
       all(card,'[data-file]:enabled').forEach(input => {
         for (const f of input.files) uploads.push([input.dataset.file + '_' + (i+1),f]);
       });
+      for (const f of receipts.get(card)) uploads.push(['receipt_' + (i+1),f]);
       return row;
     });
     data.set('trips',JSON.stringify(rows));

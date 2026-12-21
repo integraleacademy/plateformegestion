@@ -200,3 +200,28 @@ def test_manual_form_and_home_card(env):
     blank = admin.get(BASE+"/"+space["id"]+"/vierge.pdf")
     page = PdfReader(BytesIO(blank.data)).pages[0].extract_text()
     assert "Fiche vierge" in page and "0,30" in page and "roster@example.test" not in page
+
+
+def test_several_receipts_even_without_toll_or_parking(env):
+    admin, public, space, link, _ = env
+    # A real generated blank sheet acts as the PDF sample.
+    sample = admin.get(BASE + "/" + space["id"] + "/vierge.pdf").data
+    data = form([trip(toll="0"), trip(departing="202", returning="304")])
+    data["receipt_1"] = [photo(), (BytesIO(sample), "ticket.pdf")]
+    data["receipt_2"] = [photo(), photo(), photo()]
+    result = send(public, link, data)
+    assert result.status_code == 200 and result.headers["X-Amount"] == "76,80"
+    path = BASE + "/fiche/" + result.headers["X-Reference"]
+    page = admin.get(path).text
+    assert "Tickets et justificatifs (2)" in page and "Tickets et justificatifs (3)" in page
+    assert "Justificatif 2 · PDF" in page and "Justificatif 3 · JPG" in page
+    assert admin.get(path + "/justificatif/4").data == sample
+    assert public.get(path + "/justificatif/4").status_code == 302
+
+
+def test_receipt_limits_and_validation(env):
+    _, public, _, link, _ = env
+    invalid = form([trip(toll="0")], receipt_1=(BytesIO(b"invalid"), "faux.pdf"))
+    assert send(public, link, invalid).status_code == 422
+    assert send(public, link, form(receipt_1=[photo() for _ in range(11)])).status_code == 422
+    assert send(public, link, form(receipt_1=[photo() for _ in range(10)])).status_code == 200

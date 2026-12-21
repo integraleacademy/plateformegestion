@@ -79,7 +79,21 @@
       <label>Péages (€)<input data-field="toll" placeholder="0,00" inputmode="decimal"></label>
       <label>Parking (€)<input data-field="parking" placeholder="0,00" inputmode="decimal"></label>
     </div>
-    <label hidden data-receipts>Justificatifs de péage et de parking <span class="sub">Jusqu’à 10 pièces</span><input type="file" multiple data-file="receipt" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
+    <div class="receipts" data-receipts data-limit="{{ max_receipts }}">
+      <div class="bar"><strong>Tickets et justificatifs</strong><span class="sub" data-count aria-live="polite">0 / {{ max_receipts }}</span></div>
+      <p class="hint">Ticket de péage, parking ou autre justificatif. Photos ou PDF, 8 Mo maximum par pièce.</p>
+      <p class="required-proof" data-needed hidden>Joignez les tickets correspondant aux frais indiqués.</p>
+      <ul class="proof-list" aria-label="Pièces ajoutées à ce trajet"></ul>
+      <div class="actions">
+        <label class="button proof-picker">{{ icon('plus') }} Ajouter un justificatif
+          <input type="file" multiple data-picker="files" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf">
+        </label>
+        <label class="button proof-picker camera">Prendre une photo
+          <input type="file" data-picker="camera" accept="image/*" capture="environment">
+        </label>
+      </div>
+      <p class="hint proof-error" role="alert" hidden></p>
+    </div>
     <div class="trip-total"><span data-length>0 km</span><strong data-subtotal>0,00 €</strong></div>
   </fieldset>
 </template>

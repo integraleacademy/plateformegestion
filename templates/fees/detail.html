@@ -2,8 +2,8 @@
 {% set c=claim %}
 {% block title %}Fiche {{ c.id }}{% endblock %}
 {% block nav %}<a class="quiet" href="{{ url_for('a3p_fees.home',space=c.space) }}">{{ icon('back') }} Les fiches</a>{% endblock %}
-{% macro file_link(f) -%}
-  <a class="attachment" href="{{ url_for('a3p_fees.proof',ref=c.id,file_id=f.id) }}">{{ icon('pdf') }} {{ proofs[f.kind] }} · {{ 'PDF' if f.mime == 'application/pdf' else 'JPG' }}</a>
+{% macro file_link(f,number=none) -%}
+  <a class="attachment" href="{{ url_for('a3p_fees.proof',ref=c.id,file_id=f.id) }}">{{ icon('pdf') }} {{ proofs[f.kind] }}{% if number %} {{ number }}{% endif %} · {{ 'PDF' if f.mime == 'application/pdf' else 'JPG' }}</a>
 {%- endmacro %}
 {% block body %}
   <div class="bar heading">
@@ -37,7 +37,14 @@
           <div>Stationnement <strong>{{ amount(t.parking) }} €</strong></div>
           <div class="sum">Total du trajet <strong>{{ amount(t.total) }} €</strong></div>
         </div>
-        <div class="actions">{% for f in files if f.position==t.position %}{{ file_link(f) }}{% endfor %}</div>
+        <div class="actions">{% for f in files if f.position==t.position and f.kind!='receipt' %}{{ file_link(f) }}{% endfor %}</div>
+        {% set receipts=files|selectattr('position','equalto',t.position)|selectattr('kind','equalto','receipt')|list %}
+        {% if receipts %}
+          <div class="receipts">
+            <strong>Tickets et justificatifs ({{ receipts|length }})</strong>
+            <div class="actions">{% for f in receipts %}{{ file_link(f,loop.index) }}{% endfor %}</div>
+          </div>
+        {% endif %}
       </section>
       {% endfor %}
     </div>

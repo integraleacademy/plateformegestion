@@ -24,6 +24,7 @@ STATUSES = {"pending": "À contrôler", "approved": "Validée", "paid": "Rembour
 LIMIT = 32 * 1024 * 1024
 FILE_LIMIT = 8 * 1024 * 1024
 MAX_TRIPS = 12
+MAX_RECEIPTS = 10
 BASE = "/remboursements-a3p"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spaces (
@@ -51,7 +52,7 @@ CREATE INDEX IF NOT EXISTS fee_proofs ON files(claim);
 CREATE TABLE IF NOT EXISTS events (
     claim TEXT REFERENCES claims(id), moment TEXT NOT NULL, actor TEXT NOT NULL, state TEXT NOT NULL, note TEXT);
 """
-PROOFS = {"start": "Compteur au départ", "end": "Compteur au retour", "receipt": "Péage ou parking", "rib": "RIB"}
+PROOFS = {"start": "Compteur au départ", "end": "Compteur au retour", "receipt": "Justificatif", "rib": "RIB"}
 
 
 def install(app, data_dir, load_sessions, send_email):
@@ -131,7 +132,8 @@ def guard():
 @bp.context_processor
 def common():
     return dict(csrf=session.get("fees_csrf"), frday=frday, amount=amount, km=km,
-                statuses=STATUSES, proofs=PROOFS, today=today().isoformat(), max_trips=MAX_TRIPS)
+                statuses=STATUSES, proofs=PROOFS, today=today().isoformat(), max_trips=MAX_TRIPS,
+                max_receipts=MAX_RECEIPTS)
 
 
 @bp.after_request
@@ -378,9 +380,14 @@ def submission(space):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_TRIPS:
         raise Invalid(f"Ajoutez de 1 à {MAX_TRIPS} trajets.")
     trips, files = [], []
-    def add_files(name, pos, kind, maximum=1):
+    def add_files(name, pos, kind, maximum=1, required=True):
         chosen = [f for f in request.files.getlist(name) if f.filename]
-        if not 1 <= len(chosen) <= maximum:
+        if len(chosen) > maximum:
+            raise Invalid(f"Trajet {pos} – maximum de {maximum} justificatifs." if kind == "receipt"
+                          else f"Un seul fichier attendu pour {PROOFS[kind]}.")
+        if required and not chosen:
+            if kind == "receipt":
+                raise Invalid(f"Trajet {pos} – ajoutez les tickets de péage ou de parking pour les frais indiqués.")
             raise Invalid(f"{PROOFS[kind]} à joindre" + (f" pour le trajet {pos}." if pos else "."))
         for f in chosen:
             files.append((pos, kind, *checked_file(f)))
@@ -412,8 +419,8 @@ def submission(space):
         trips.append(trip)
         add_files(f"start_{pos}", pos, "start")
         add_files(f"end_{pos}", pos, "end")
-        if trip["toll"] or trip["parking"]:
-            add_files(f"receipt_{pos}", pos, "receipt", 10)
+        add_files(f"receipt_{pos}", pos, "receipt", MAX_RECEIPTS,
+                  required=bool(trip["toll"] or trip["parking"]))
     totals = {k: sum(t[k] for t in trips) for k in ("distance", "allowance", "toll", "parking", "total")}
     return dict(id=secrets.token_hex(6).upper(), space=space["id"], created=now(), status="pending", rate=rate,
                 **who, **totals), trips, files

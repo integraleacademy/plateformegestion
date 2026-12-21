@@ -178,3 +178,20 @@ footer{color:#6e8092;font-size:12px;text-align:center;padding:36px 0}
   .bar .quiet.remove{min-height:40px}
   .trip-total{padding:12px}
 }
+.receipts{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border:1px solid var(--line);border-radius:13px;background:#f7f9fc}
+.receipts .sub{font-variant-numeric:tabular-nums}
+.proof-picker{position:relative;cursor:pointer;overflow:hidden;font-size:14px}
+.receipts .proof-picker>input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0;padding:0!important}
+.proof-picker:focus-within{outline:3px solid #649adf;outline-offset:3px}
+.proof-picker:not(.camera){background:var(--navy);color:white;border-color:var(--navy)}
+.proof-picker:not(.camera):hover{background:#20456b}
+.proof-picker.camera{display:none}
+.proof-list{list-style:none;padding:0;margin:0;display:grid;gap:6px;min-width:0}
+.proof-list:empty{display:none}
+.proof-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;border-bottom:1px solid var(--line);font-size:14px}
+.proof-list span{overflow-wrap:anywhere;min-width:0}
+.proof-list button{color:#98273b;min-height:44px}
+.required-proof{color:#844707;font-weight:600;font-size:13px}
+.proof-error{color:#9c2537}
+@media(any-pointer:coarse),(pointer:coarse),(max-width:640px){.proof-picker.camera{display:inline-flex}}
+@media(max-width:560px){.receipts{padding:12px}.receipts .proof-picker{width:100%}}

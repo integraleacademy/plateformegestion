@@ -342,7 +342,7 @@ GLOBAL_DEFAULT_ZOOM_STYLE = """
 
 @app.after_request
 def apply_global_default_zoom(response):
-    if request.blueprint in {"noel", "cockpit", "jury_schedules"}:
+    if request.blueprint in {"noel", "cockpit", "jury_schedules", "a3p_fees"}:
         return response
     if request.endpoint in {"sessions_home", "personal_planner.index", "site_audience.dashboard"}:
         return response
@@ -428,6 +428,8 @@ def logout():
 
 @app.before_request
 def protect_all_routes():
+    if request.endpoint == "a3p_fees.deposit":
+        return None  # The session link allows submission only, never listing or reading claims.
     # The Christmas blueprint enforces its own scoped guest/owner authorization.
     if request.blueprint == "noel":
         return None
@@ -14225,6 +14227,9 @@ register_shared_rooms(app, load_sessions, save_sessions, SESSIONS_FILE)
 
 from services.personal_planner import register as register_personal_planner
 register_personal_planner(app, DATA_DIR, load_sessions, session_modality_date_range)
+
+from services.a3p_fees import install as install_a3p_fees
+install_a3p_fees(app, DATA_DIR, load_sessions, send_email)
 
 try:
     jury_workflow.migrate_afc_jurys(sys.modules[__name__])

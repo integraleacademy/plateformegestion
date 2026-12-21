@@ -1,0 +1,9 @@
+{% extends 'fees/base.html' %}
+{% block body %}
+<section class="panel empty">
+  <div class="emblem">{{ icon('lock') }}</div>
+  <h1>Remboursements A3P</h1>
+  <p>{{ message }}</p>
+  {% if request.endpoint != 'a3p_fees.deposit' %}<a class="button" href="{{ url_for('a3p_fees.home') }}">Retour aux fiches</a>{% endif %}
+</section>
+{% endblock %}

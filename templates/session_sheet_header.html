@@ -19,5 +19,8 @@
   {% for target,title,glyph in rubriques|select %}
     <a href="#{{ target }}" data-sheet-link="{{ target }}">{{ icon(glyph) }}{{ title }}</a>
   {% endfor %}
+  {% if s.formation == 'A3P' %}
+    <a href="{{ url_for('a3p_fees.home', sid=s.id) }}">{{ icon('receipt') }}Remboursements</a>
+  {% endif %}
 </nav>
 {% if dossier %}{% include 'session_ssiap_dossier.html' %}{% endif %}

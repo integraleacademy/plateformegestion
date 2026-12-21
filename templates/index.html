@@ -163,6 +163,14 @@
     <div id="notif-stagiaires" class="notif empty">Chargement...</div>
   </a>
 
+  <a class="card" href="{{ url_for('a3p_fees.home') }}">
+    <span class="app-icon app-icon--emoji" aria-hidden="true" style="background:#fff7e6">🚗</span>
+    <div class="title">Remboursements A3P</div>
+    <div class="desc">Fiches de déplacement et justificatifs</div>
+    {% set fee_count = a3p_pending_count() %}
+    <div class="notif {{ 'wait' if fee_count else 'empty' }}">{{ (fee_count|string ~ ' à contrôler') if fee_count else 'Gérer les fiches' }}</div>
+  </a>
+
   <a class="card" href="https://inscriptionsbts.onrender.com/admin" target="_blank" rel="noopener">
   <img class="app-icon" src="{{ url_for('static', filename='img/faviconbts.png') }}" alt="" aria-hidden="true">
   <div class="title">Gestion des inscriptions BTS</div>

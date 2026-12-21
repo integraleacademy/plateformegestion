@@ -1,0 +1,50 @@
+{% macro icon(name) -%}
+<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{% if name=='arrow' %}<path d="M5 12h14m-6-6 6 6-6 6"/>
+{% elif name=='back' %}<path d="M20 12H4m6-6-6 6 6 6"/>
+{% elif name=='plus' %}<path d="M12 5v14M5 12h14"/>
+{% elif name=='copy' %}<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4c0-1-.8-2-2-2H5C4 2 3 3 3 4v10c0 1 .8 2 2 2"/>
+{% elif name=='pdf' %}<path d="M5 3h10l4 4v14H5zM14 3v5h5m-7 3v6m-3-3 3 3 3-3"/>
+{% elif name=='mail' %}<rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/>
+{% elif name=='settings' %}<path d="M3 7h5m5 0h8M3 17h10m5 0h3"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+{% elif name=='route' %}<circle cx="5" cy="6" r="3"/><circle cx="19" cy="18" r="3"/><path d="M8 6h9a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h9"/>
+{% elif name=='check' %}<path d="m4 12 5 5L20 6"/>
+{% elif name=='lock' %}<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+{% elif name=='outside' %}<path d="M10 5H4v15h15v-6m-9 0L21 3m-8 0h8v8"/>
+{% elif name=='close' %}<path d="m6 6 12 12M6 18 18 6"/>
+{% endif %}</svg>
+{%- endmacro %}
+{% macro hidden(revision=none) -%}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+{% if revision %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
+{%- endmacro %}
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{% block title %}Remboursements A3P{% endblock %} · Intégrale Academy</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/logo-integrale.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/a3p-fees.css') }}?v=1">
+  <script defer src="{{ url_for('static', filename='js/a3p-fees.js') }}?v=1"></script>
+</head>
+<body>
+  <header class="mast"><div class="wrap bar">
+    <div class="brand"><img src="{{ url_for('static', filename='img/logo-integrale.png') }}" width="43" height="43" alt="">
+      <span>Intégrale Academy<small>{% if request.endpoint == 'a3p_fees.deposit' %}Espace stagiaire{% else %}Plateforme de gestion{% endif %}</small></span>
+    </div>
+    {% block nav %}{% if request.endpoint != 'a3p_fees.deposit' %}<a class="quiet" href="{{ url_for('index') }}">{{ icon('back') }} Accueil</a>{% else %}<span class="secure">{{ icon('lock') }} Dépôt privé</span>{% endif %}{% endblock %}
+  </div></header>
+  <main class="wrap">
+    {% if request.endpoint != 'a3p_fees.deposit' %}
+      {% for cat,text in get_flashed_messages(with_categories=true, category_filter=['fees-success','fees-error']) %}
+        <div class="notice {{ cat }}" role="status">{{ text }}</div>
+      {% endfor %}
+    {% endif %}
+    {% block body %}{% endblock %}
+  </main>
+  <footer class="wrap">Intégrale Sécurité Formations · Intégrale Academy</footer>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

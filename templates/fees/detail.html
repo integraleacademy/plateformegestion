@@ -1,0 +1,89 @@
+{% extends 'fees/base.html' %}
+{% set c=claim %}
+{% block title %}Fiche {{ c.id }}{% endblock %}
+{% block nav %}<a class="quiet" href="{{ url_for('a3p_fees.home',space=c.space) }}">{{ icon('back') }} Les fiches</a>{% endblock %}
+{% macro file_link(f) -%}
+  <a class="attachment" href="{{ url_for('a3p_fees.proof',ref=c.id,file_id=f.id) }}">{{ icon('pdf') }} {{ proofs[f.kind] }} · {{ 'PDF' if f.mime == 'application/pdf' else 'JPG' }}</a>
+{%- endmacro %}
+{% block body %}
+  <div class="bar heading">
+    <div><p class="eyebrow">Fiche {{ c.id }} · Déposée le {{ frday(c.created) }}</p>
+      <h1>{{ c.firstname }} {{ c.lastname }}</h1>
+      <p>Session A3P du {{ frday(space.start) }} au {{ frday(space.end) }}</p></div>
+    <a class="button navy" href="{{ url_for('a3p_fees.pdf',ref=c.id) }}">{{ icon('pdf') }} Télécharger la fiche PDF</a>
+  </div>
+  <div class="columns">
+    <div class="stack">
+      <section class="panel stack">
+        <h2>Conducteur</h2>
+        <div class="fields">
+          <div><small>Adresse e-mail</small><a class="quiet" href="mailto:{{ c.email }}">{{ c.email }}</a></div>
+          <div><small>Immatriculation</small><strong>{{ c.plate }}</strong></div>
+        </div>
+        {% if c.rib_on_file %}<p>Le stagiaire indique avoir déjà transmis son RIB.</p>{% endif %}
+        {% for f in files if f.kind=='rib' %}{{ file_link(f) }}{% endfor %}
+      </section>
+      {% for t in trips %}
+      <section class="panel stack">
+        <div><p class="eyebrow">Trajet {{ t.position }} · {{ frday(t.day) }}</p>
+          <h2>{{ t.origin }} → {{ t.destination }}</h2></div>
+        <div class="fields">
+          <div><small>Compteur au départ</small><strong>{{ km(t.departing) }} km</strong></div>
+          <div><small>Compteur au retour</small><strong>{{ km(t.returning) }} km</strong></div>
+        </div>
+        <div class="bill">
+          <div>Indemnité pour {{ km(t.distance) }} km <strong>{{ amount(t.allowance) }} €</strong></div>
+          <div>Péages <strong>{{ amount(t.toll) }} €</strong></div>
+          <div>Stationnement <strong>{{ amount(t.parking) }} €</strong></div>
+          <div class="sum">Total du trajet <strong>{{ amount(t.total) }} €</strong></div>
+        </div>
+        <div class="actions">{% for f in files if f.position==t.position %}{{ file_link(f) }}{% endfor %}</div>
+      </section>
+      {% endfor %}
+    </div>
+    <aside class="stack sticky">
+      <div class="share stack">
+        <span class="pill {{ c.status }}">{{ statuses[c.status] }}</span>
+        <div class="bill">
+          <div>{{ km(c.distance) }} km à {{ amount(c.rate) }} € <strong>{{ amount(c.allowance) }} €</strong></div>
+          <div>Péages et parking <strong>{{ amount(c.toll+c.parking) }} €</strong></div>
+          <div class="sum">Montant total <strong>{{ amount(c.total) }} €</strong></div>
+        </div>
+      </div>
+      <section class="panel stack">
+        {% if c.status in ('pending','approved') %}
+        <h2>{{ 'Contrôle de la fiche' if c.status=='pending' else 'Suivi du paiement' }}</h2>
+        <form class="stack" method="post" action="{{ url_for('a3p_fees.review',ref=c.id) }}">
+          {{ hidden() }}<input type="hidden" name="previous" value="{{ c.status }}">
+          {% if c.status=='pending' %}
+          <label>Formateur ayant validé la mission<input required name="reviewer" maxlength="90" placeholder="Nom du formateur"></label>
+          <button type="submit" class="button navy" name="status" value="approved">{{ icon('check') }} Valider {{ amount(c.total) }} €</button>
+          {% else %}
+          <p>À utiliser après le virement. Cette action met à jour le suivi uniquement.</p>
+          <button type="submit" class="button navy" name="status" value="paid" data-confirm="Confirmer que les {{ amount(c.total) }} € ont déjà été versés ?">{{ icon('check') }} Marquer comme remboursée</button>
+          <button class="button" type="submit" name="status" value="pending">Renvoyer au contrôle</button>
+          {% endif %}
+        </form>
+        {% if c.status=='pending' %}
+        <details><summary>Refuser une fiche</summary>
+          <form class="stack inset" method="post" action="{{ url_for('a3p_fees.review',ref=c.id) }}">
+            {{ hidden() }}<input type="hidden" name="previous" value="{{ c.status }}">
+            <label>Motif interne<input required name="reason" maxlength="300"></label>
+            <p class="hint">Prévenez le stagiaire si une nouvelle fiche est nécessaire. Aucun message automatique.</p>
+            <button type="submit" name="status" class="button danger" value="rejected" data-confirm="Refuser cette fiche ? Le stagiaire pourra en déposer une nouvelle.">Confirmer le refus</button>
+          </form>
+        </details>
+        {% endif %}
+        {% endif %}
+        {% if events %}
+          <h3>Historique</h3>
+          {% for e in events|reverse %}
+            <div class="history"><strong>{{ statuses[e.state] }}</strong><small>{{ frday(e.moment) }} à {{ e.moment[11:16] }} · {{ e.actor }}</small>
+              {% if e.note %}<p>{{ 'Formateur · ' if e.state=='approved' else '' }}{{ e.note }}</p>{% endif %}
+            </div>
+          {% endfor %}
+        {% endif %}
+      </section>
+    </aside>
+  </div>
+{% endblock %}

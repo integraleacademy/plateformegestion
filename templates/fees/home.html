@@ -1,0 +1,134 @@
+{% extends 'fees/base.html' %}
+{% block body %}
+{% set make = not spaces or (sid and not selected) %}
+{% set pending = claims|selectattr('status','equalto','pending')|list %}
+{% set approved = claims|selectattr('status','equalto','approved')|list %}
+{% set paid = claims|selectattr('status','equalto','paid')|list %}
+<div class="bar heading">
+  <div><p class="eyebrow">Missions · Véhicules personnels</p><h1>Remboursements A3P</h1></div>
+  {% if spaces %}<button class="button navy" type="button" data-toggle="create" aria-expanded="{{ 'true' if make else 'false' }}">{{ icon('plus') }} Nouvel espace</button>{% endif %}
+</div>
+<section class="panel setup" id="create" {% if not make %}hidden{% endif %}>
+  <div class="explain">
+    <div class="emblem">{{ icon('route') }}</div>
+    <h2>Un lien par session</h2>
+    <p>Partagez le même lien avec le groupe. Chaque conducteur remplit sa fiche depuis son téléphone et récupère son PDF.</p>
+    <p>Seule l’administration accède aux dossiers déposés.</p>
+  </div>
+  <form method="post" class="stack" action="{{ url_for('a3p_fees.create') }}">
+    {{ hidden() }}
+    <label>Session A3P
+      <select name="sid" id="session-choice">
+        {% if sid and sid not in choices|map(attribute='sid')|list %}<option value="" selected>Vérifier les dates de cette session</option>{% endif %}
+        {% for s in choices %}
+          <option value="{{ s.sid }}" {% if sid == s.sid %}selected{% endif %}>{{ frday(s.start) }} – {{ frday(s.end) }} · {{ s.label }}</option>
+        {% endfor %}
+        <option value="">Saisir les dates manuellement</option>
+      </select>
+    </label>
+    <div class="fields" id="manual-dates" {% if choices %}hidden{% endif %}>
+      <label>Début de formation<input name="start" type="date"></label><label>Fin de formation<input type="date" name="end"></label>
+    </div>
+    <div class="fields">
+      <label>Indemnité en €/km<input name="rate" value="0,30" inputmode="decimal" required maxlength="5"></label>
+      <label>Clôture du dépôt <span class="sub">Facultatif</span><input name="deadline" type="date" min="{{ today }}"></label>
+    </div>
+    <p class="hint">Par défaut, le dépôt reste ouvert 30 jours après la formation ou après la création si la session est passée. Carburant compris, péages et parking en plus.</p>
+    <button class="button gold" type="submit">Créer l’espace stagiaire {{ icon('arrow') }}</button>
+  </form>
+</section>
+{% if spaces %}
+<div class="selector">
+  <label for="space-choice">Afficher</label>
+  <select id="space-choice" aria-label="Espace de remboursement">
+    <option value="{{ url_for('a3p_fees.home') }}">Toutes les sessions ({{ spaces|length }})</option>
+    {% for s in spaces %}<option value="{{ url_for('a3p_fees.home',space=s.id) }}" {% if selected and selected.id == s.id %}selected{% endif %}>A3P · {{ frday(s.start) }} – {{ frday(s.end) }}{% if not opened(s) %} · Fermé{% endif %}</option>{% endfor %}
+  </select>
+</div>
+{% if selected %}
+{% set s=selected %}
+<section class="share">
+  <div class="bar">
+    <div>
+      <span class="pill {{ 'paid' if opened(s) else 'disabled' }}">{{ 'Dépôt ouvert' if opened(s) else 'Dépôt fermé' }}</span>
+      <h2>Espace stagiaire</h2>
+      <p>{{ amount(s.rate) }} €/km · Clôture le {{ frday(s.deadline) }} inclus</p>
+    </div>
+    <div class="actions">
+      <a class="button glass" href="{{ url_for('a3p_fees.blank',code=s.id) }}">{{ icon('pdf') }} Fiche vierge</a>
+      <button class="button glass" data-toggle="settings" aria-expanded="false">{{ icon('settings') }} Paramètres</button>
+    </div>
+  </div>
+  {% if opened(s) %}
+    <div class="linkrow"><input id="public-link" readonly aria-label="Lien de la session" value="{{ public_url(s) }}">
+      <button type="button" class="button gold" id="copy">{{ icon('copy') }} Copier le lien</button>
+      <button type="button" class="button glass" data-toggle="invitation" aria-expanded="false">{{ icon('mail') }} Envoyer par e-mail</button>
+      <a class="button glass" href="{{ public_url(s) }}" target="_blank" rel="noopener">{{ icon('outside') }} Remplir une fiche</a>
+    </div>
+    <form class="drawer" hidden id="invitation" method="post" action="{{ url_for('a3p_fees.invite',code=s.id) }}" data-confirm="Envoyer le lien de dépôt à cette adresse ?">
+      {{ hidden(s.revision) }}
+      <div class="endrow"><label>E-mail du stagiaire<input type="email" name="email" placeholder="prenom.nom@exemple.fr" required maxlength="160" list="addresses"></label>
+      <datalist id="addresses">{% for u in trainees %}<option value="{{ u.email }}">{{ u.firstName }} {{ u.lastName }}</option>{% endfor %}</datalist>
+      <button class="button gold" type="submit">Envoyer l’invitation</button></div>
+      <p>L’invitation contient le lien, les dates, le tarif et la liste des justificatifs.</p>
+    </form>
+  {% endif %}
+  <div class="drawer stack" hidden id="settings">
+    <form class="endrow" method="post" action="{{ url_for('a3p_fees.configure',code=s.id) }}">
+      {{ hidden(s.revision) }}
+      <label>Indemnité en €/km<input required name="rate" value="{{ amount(s.rate) }}" maxlength="5" inputmode="decimal"></label>
+      <label>Clôture du dépôt<input required type="date" name="deadline" min="{{ today }}" value="{{ s.deadline }}"></label>
+      <button class="button gold" name="action" value="save">Enregistrer</button>
+    </form>
+    <p>Les changements concernent uniquement les prochains dépôts. Renouveler le lien désactive immédiatement le précédent.</p>
+    <form method="post" class="actions" action="{{ url_for('a3p_fees.configure',code=s.id) }}">
+      {{ hidden(s.revision) }}
+      <button name="action" value="rotate" class="button glass" data-confirm="Désactiver l’ancien lien et créer un nouveau lien de dépôt ?">Renouveler le lien</button>
+      <button name="action" value="{{ 'close' if s.enabled else 'open' }}" class="button glass" data-confirm="{{ 'Fermer le dépôt pour cette session ? Les fiches reçues seront conservées.' if s.enabled else 'Rouvrir ce lien de dépôt ?' }}">{{ 'Fermer le dépôt' if s.enabled else 'Rouvrir le dépôt' }}</button>
+    </form>
+  </div>
+</section>
+{% else %}
+<section class="panel spaces">
+  <h2>Liens des sessions</h2>
+  {% for s in spaces %}
+    <a class="space-link" href="{{ url_for('a3p_fees.home', space=s.id) }}">
+      <strong>Du {{ frday(s.start) }} au {{ frday(s.end) }}</strong>
+      <span class="pill {{ 'paid' if opened(s) else 'disabled' }}">{{ 'Ouvert' if opened(s) else 'Fermé' }}</span>
+      <span>{{ amount(s.rate) }} €/km</span><span class="quiet">Lien et fiches {{ icon('arrow') }}</span>
+    </a>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="numbers" aria-label="Synthèse des fiches">
+  <div><span>À contrôler</span><strong>{{ pending|length }} fiche{{ 's' if pending|length != 1 }}</strong></div>
+  <div><span>Validé à rembourser</span><strong>{{ amount(approved|sum(attribute='total')) }} €</strong></div>
+  <div><span>Déjà remboursé</span><strong>{{ amount(paid|sum(attribute='total')) }} €</strong></div>
+</section>
+<section class="panel">
+  <div class="bar">
+    <h2>Fiches reçues</h2>
+    {% if claims %}
+      <div class="filters"><input type="search" placeholder="Nom, plaque, référence…" aria-label="Rechercher une fiche" id="filter-name">
+        <select id="filter-status" aria-label="Filtrer par statut">
+          <option value="">Tous les statuts</option>
+          {% for value,title in statuses.items() %}<option value="{{ value }}">{{ title }}</option>{% endfor %}
+        </select>
+      </div>
+    {% endif %}
+  </div>
+  {% for c in claims %}
+    <a class="claim-row" data-state="{{ c.status }}" href="{{ url_for('a3p_fees.detail',ref=c.id) }}">
+      <span><strong>{{ c.firstname }} {{ c.lastname }}</strong><small>{{ c.plate }} · {{ c.id }}</small></span>
+      <span>{{ frday(c.created) }}<small>Session du {{ frday(c.start) }}</small></span>
+      <span>{{ km(c.distance) }} km</span><strong>{{ amount(c.total) }} €</strong>
+      <span class="pill {{ c.status }}">{{ statuses[c.status] }}</span>{{ icon('arrow') }}
+    </a>
+  {% endfor %}
+  <div id="no-results" class="empty" {% if claims %}hidden{% endif %}>
+    {% if claims %}<p>Aucune fiche ne correspond à la recherche.</p>
+    {% else %}<h3>Aucune fiche pour l’instant</h3><p>Les demandes apparaîtront ici dès leur dépôt.</p>{% endif %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

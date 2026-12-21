@@ -1,0 +1,87 @@
+{% extends 'fees/base.html' %}
+{% block title %}Ma fiche de frais A3P{% endblock %}
+{% block body %}
+<section id="success" class="panel empty" hidden tabindex="-1">
+  <div class="emblem">{{ icon('check') }}</div>
+  <h1>Votre fiche a bien été déposée</h1>
+  <p id="receipt-number"></p>
+  <p>L’équipe va vérifier vos trajets et justificatifs. Téléchargez votre exemplaire avant de quitter cette page.</p>
+  <div class="actions centered">
+    <a class="button navy" id="receipt">{{ icon('pdf') }} Télécharger ma fiche</a>
+    <a class="button" href="{{ request.path }}">Déposer une autre fiche</a>
+  </div>
+</section>
+<div id="entry">
+  <div class="heading">
+    <p class="eyebrow">A3P · Du {{ frday(space.start) }} au {{ frday(space.end) }}</p>
+    <h1>Mes frais de déplacement</h1>
+    <p>Seul le conducteur remplit la fiche. Vous pouvez ajouter plusieurs trajets effectués avec le même véhicule.</p>
+  </div>
+  {% if space.start > today %}<p class="notice">Vous pourrez déclarer vos trajets à partir du {{ frday(space.start) }}. Pensez à photographier le compteur avant de partir et au retour.</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" id="claim" action="{{ request.path }}" data-rate="{{ space.rate }}" data-max="{{ max_trips }}">
+    {{ hidden(space.revision) }}
+    <div class="columns">
+      <div class="stack">
+        <section class="panel stack">
+          <h2><span class="step">1</span> Mes coordonnées</h2>
+          <div class="fields">
+            <label>Prénom<input name="firstname" maxlength="64" required autocomplete="given-name"></label>
+            <label>Nom<input name="lastname" maxlength="64" required autocomplete="family-name"></label>
+            <label>Adresse e-mail<input name="email" type="email" required maxlength="160" autocomplete="email"></label>
+            <label>Immatriculation<input name="plate" placeholder="AA-123-BB" maxlength="20" required autocapitalize="characters"></label>
+          </div>
+        </section>
+        <section class="panel stack">
+          <h2><span class="step">2</span> Mes trajets</h2>
+          <p>Relevez le compteur au début et à la fin de chaque mission, retour et déplacements sur place compris. Excluez les kilomètres personnels.</p>
+          <div id="trips"></div>
+          <button type="button" class="button dashed" id="add">{{ icon('plus') }} Ajouter un trajet</button>
+        </section>
+        <section class="panel stack">
+          <h2><span class="step">3</span> Mon remboursement</h2>
+          <label class="tick"><input type="checkbox" name="rib_on_file" value="yes" id="on-file">J’ai déjà transmis mon RIB à Intégrale Academy.</label>
+          <label id="rib-label">Relevé d’identité bancaire<input type="file" name="rib" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" required></label>
+          <p class="hint">Les informations et justificatifs sont destinés à l’administration pour vérifier et traiter votre demande. Ils ne sont pas visibles par les autres stagiaires.</p>
+          <label class="tick"><input type="checkbox" name="certify" value="yes" required>Je certifie avoir conduit ce véhicule, avoir engagé les frais déclarés et ne pas avoir déjà obtenu leur remboursement.</label>
+        </section>
+      </div>
+      <aside class="sticky stack">
+        <div class="share stack">
+          <h2>Ma fiche</h2>
+          <p>{{ amount(space.rate) }} €/km · Carburant compris</p>
+          <div class="bill" aria-live="polite">
+            <div><span id="distance">0 km</span><strong id="allowance">0,00 €</strong></div>
+            <div>Péages <strong id="toll">0,00 €</strong></div>
+            <div>Parking <strong id="parking">0,00 €</strong></div>
+            <div class="sum">Total estimé <strong id="total">0,00 €</strong></div>
+          </div>
+          <p>Déposez votre fiche jusqu’au {{ frday(space.deadline) }} inclus. Le montant sera vérifié par l’équipe.</p>
+          <button class="button gold" type="submit" id="submit-claim" {% if space.start > today %}disabled{% endif %}>Envoyer ma fiche {{ icon('arrow') }}</button>
+        </div>
+        <div id="error" class="notice fees-error" role="alert" tabindex="-1" hidden></div>
+        <p id="progress" role="status" hidden></p>
+        <p class="hint">Photos JPEG, PNG ou WebP et PDF. Maximum 8 Mo par pièce et 32 Mo par envoi. Vous pouvez envoyer une fiche par mission.</p>
+      </aside>
+    </div>
+  </form>
+</div>
+<template id="trip-template">
+  <fieldset class="trip stack">
+    <div class="bar"><h3>Trajet <span data-number></span></h3><button class="quiet remove" type="button">{{ icon('close') }} Retirer</button></div>
+    <label>Date de la mission<input type="date" data-field="day" required min="{{ space.start }}" max="{{ [space.end,today]|min }}"></label>
+    <div class="fields">
+      <label>Lieu de départ<input data-field="origin" maxlength="90" placeholder="Ex. Puget-sur-Argens" required></label>
+      <label>Destination et étapes<input data-field="destination" maxlength="140" placeholder="Ex. Antibes, puis Nice" required></label>
+      <label>Compteur au départ (km)<input data-field="departing" inputmode="decimal" placeholder="Ex. 42 100" required></label>
+      <label>Compteur au retour (km)<input data-field="returning" inputmode="decimal" placeholder="Ex. 42 202" required></label>
+      <label>Photo du compteur au départ<input type="file" required data-file="start" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
+      <label>Photo du compteur au retour<input type="file" required data-file="end" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
+      <label>Péages (€)<input data-field="toll" placeholder="0,00" inputmode="decimal"></label>
+      <label>Parking (€)<input data-field="parking" placeholder="0,00" inputmode="decimal"></label>
+    </div>
+    <label hidden data-receipts>Justificatifs de péage et de parking <span class="sub">Jusqu’à 10 pièces</span><input type="file" multiple data-file="receipt" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
+    <div class="trip-total"><span data-length>0 km</span><strong data-subtotal>0,00 €</strong></div>
+  </fieldset>
+</template>
+<noscript>Activez JavaScript dans votre navigateur pour ajouter vos trajets et calculer votre remboursement.</noscript>
+{% endblock %}

@@ -66,7 +66,7 @@
   const form = byId('claim');
   if (!form) return;
   const list = byId('trips');
-  const rate = Number(form.dataset.rate);
+  const period = byId('period');
   const trips = () => all(list, '.trip');
   // Keep the files on the trip itself so adding another photo, editing an amount
   // or removing a preceding trip never drops or mixes up supporting documents.
@@ -134,11 +134,21 @@
 
   function calculate() {
     const items = trips();
+    const option = period?.selectedOptions[0];
+    const rate = Number(period ? option?.dataset.rate || 0 : form.dataset.rate);
+    if (period) {
+      byId('claim-fields').hidden = !rate;
+      byId('rate').textContent = (rate/100).toFixed(2).replace('.', ',');
+    }
     let distance = 0, allowance = 0, toll = 0, parking = 0;
     items.forEach((card, i) => {
       card.querySelector('[data-number]').textContent = i + 1;
       card.querySelector('.remove').hidden = items.length === 1;
       const field = name => card.querySelector('[data-field="' + name + '"]');
+      if (period && rate) {
+        field('day').min = option.dataset.start;
+        field('day').max = option.dataset.end;
+      }
       const first = number(field('departing'),1);
       const last = number(field('returning'),1);
       const diff = last - first;
@@ -236,9 +246,6 @@
       const row = {};
       all(card,'[data-field]').forEach(input => {
         row[input.dataset.field] = input.inputMode === 'decimal' ? compact(input.value) : input.value.trim();
-      });
-      all(card,'[data-file]:enabled').forEach(input => {
-        for (const f of input.files) uploads.push([input.dataset.file + '_' + (i+1),f]);
       });
       for (const f of receipts.get(card)) uploads.push(['receipt_' + (i+1),f]);
       return row;

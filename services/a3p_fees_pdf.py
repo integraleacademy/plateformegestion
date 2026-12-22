@@ -1,10 +1,13 @@
-"""Printable blank sheet and receipt. No banking details in PDFs."""
-from datetime import date
+"""Printable mission sheet and expense receipts. Banking details stay separate."""
+from contextlib import closing
 from functools import lru_cache
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 from textwrap import wrap
+from threading import Lock
 
+import pypdfium2 as pdfium
 from PIL import Image
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
@@ -15,6 +18,35 @@ INK = "#12233B"
 MUTED = "#53657A"
 LINE = "#CDD8E3"
 GOLD = "#F5C568"
+_pdf_lock = Lock()  # PDFium calls must not run concurrently in one process.
+
+
+class InvalidReceipt(ValueError):
+    pass
+
+
+def _receipt_pages(mime, data, remaining):
+    """Render the visible PDF pages only, never copy actions or attachments."""
+    if mime == "image/jpeg":
+        yield data, 1, 1
+        return
+    with _pdf_lock, pdfium.PdfDocument(data) as document:
+        pages = len(document)
+        if not pages:
+            raise InvalidReceipt("Un justificatif PDF est vide.")
+        if pages > remaining:
+            raise InvalidReceipt("Trop de pages de justificatifs. Déposez les missions séparément.")
+        document.init_forms()
+        for index in range(pages):
+            with closing(document[index]) as page:
+                w, h = page.get_size()
+                if not (isfinite(w) and isfinite(h) and min(w, h) > 0):
+                    raise InvalidReceipt("Format de page invalide dans un justificatif.")
+                # Bound each bitmap independently of the media box or scanner DPI.
+                with closing(page.render(scale=1800/max(w, h), draw_annots=True)) as bitmap:
+                    buf = BytesIO()
+                    bitmap.to_pil().convert("RGB").save(buf, "JPEG", quality=90)
+            yield buf.getvalue(), index + 1, pages
 
 
 @lru_cache(maxsize=1)
@@ -24,11 +56,11 @@ def _logo():
         return ImageReader(original.convert("RGB"))
 
 
-def sheet(space, claim=None, trips=None):
+def sheet(space, claim=None, trips=None, receipts=()):
     from .a3p_fees import frday, amount, km, STATUSES
     dest = BytesIO()
     c = Canvas(dest, pagesize=A4, pageCompression=1)
-    c.setTitle("Fiche de remboursement A3P")
+    c.setTitle("Fiche de remboursement des missions A3P")
     c.setAuthor("Intégrale Academy")
     width, height = A4
     left, right = 32, width - 32
@@ -66,7 +98,7 @@ def sheet(space, claim=None, trips=None):
         c.drawImage(_logo(), left, height-76, 52, 52)
         label(99,32,"INTÉGRALE ACADEMY    /    A3P",9,True,GOLD)
         label(99,57,"Fiche de remboursement",19,True,"#FFFFFF")
-        label(99,76,"Déplacements en véhicule personnel",10,False,"#D6E4F6")
+        label(99,77,"Déplacements en véhicule personnel dans le cadre des missions A3P",10,False,"#D6E4F6")
         label(right,39,("N° " + claim["id"]) if claim else "À COMPLÉTER",10,True,"#FFFFFF","right")
         label(right,60,STATUSES[claim["status"]] if claim else "Fiche vierge",10,True,GOLD,"right")
         label(left,128,"Session du " + frday(space["start"]) + " au " + frday(space["end"]),11,True)
@@ -118,23 +150,55 @@ def sheet(space, claim=None, trips=None):
             top += 65
             if claim:
                 label(left,top,"Le conducteur a certifié les trajets et les frais déclarés lors du dépôt en ligne.",9,True)
-                label(left,top+16,"Justificatifs conservés dans le dossier. " +
+                pieces = (f"Justificatifs en annexe ({len(receipts)})." if receipts else "Aucun justificatif de frais joint.")
+                label(left,top+16,pieces + " " +
                       ("RIB déclaré déjà transmis." if claim["rib_on_file"] else "RIB déposé séparément."),9,False,MUTED)
                 if claim.get("reviewed"):
                     label(left,top+38,"Contrôle du " + frday(claim["reviewed"]) + "    " + (
                           "Formateur : " + claim["reviewer"] if claim.get("reviewer") else "Refus enregistré"),10,True,limit=515)
                 if claim.get("paid"):
-                    label(left,top+56,"Remboursement enregistré le " + frday(claim["paid"]),10,True)
+                    label(left,top+56,"Remboursée le " + frday(claim["paid"]) + "    •    " + money(claim["total"]),10,True)
             else:
                 label(left,top,"Une fiche par conducteur et par véhicule. Comptez les kilomètres de la mission, retour compris.",9)
-                label(left,top+15,"Joignez les photos des compteurs, les tickets et votre RIB si vous ne l’avez pas déjà transmis.",9)
+                label(left,top+15,"Joignez les justificatifs de péage et de stationnement. Transmettez votre RIB séparément si nécessaire.",9)
                 label(left,top+40,"Date et signature du conducteur",9,True)
                 label(317,top+40,"Visa du formateur",9,True)
         else:
             label(left,top+10,"Suite des trajets et total général en page suivante.",10,True)
         line(left,788,right,788)
         label(left,808,"Intégrale Sécurité Formations   /   Intégrale Academy",9,True,MUTED)
-        label(right,808,f"Page {page} / {len(chunks)}",9,False,MUTED,"right")
+        label(right,808,f"Fiche   {page} / {len(chunks)}",9,False,MUTED,"right")
         c.showPage()
+    # Keep one full page per image or PDF page, in the order shown on each trip.
+    remaining, budget = 150, 40 * 1024**2
+    numbers = {}
+    for item, (position, mime, data) in enumerate(receipts, 1):
+        t = trips[position-1]
+        numbers[position] = numbers.get(position, 0) + 1
+        try:
+            for picture, page, pages in _receipt_pages(mime, data, remaining):
+                remaining -= 1
+                budget -= len(picture)
+                if remaining < 0 or budget < 0:
+                    raise InvalidReceipt("Les justificatifs sont trop volumineux. Déposez les missions séparément.")
+                rect(0,0,width,70,INK)
+                rect(0,70,width,3,GOLD)
+                label(left,25,"INTÉGRALE ACADEMY    /    MISSIONS A3P",9,True,GOLD)
+                label(left,52,f"Trajet {position}   /   Justificatif {numbers[position]}",16,True,"#FFFFFF")
+                label(right,25,"N° " + claim["id"],10,True,"#FFFFFF","right")
+                label(right,51,frday(t["day"]),10,True,GOLD,"right")
+                label(left,96,t["origin"] + "  >  " + t["destination"],10,True,limit=right-left)
+                image = ImageReader(BytesIO(picture))
+                c.drawImage(image, left, height-772, width-2*left, 658, preserveAspectRatio=True, anchor="c")
+                line(left,788,right,788)
+                label(left,808,f"Annexe {item} / {len(receipts)}    •    Fiche {claim['id']}",9,True,MUTED)
+                label(right,808,f"Page {page} / {pages}",9,False,MUTED,"right")
+                c.showPage()
+        except InvalidReceipt:
+            raise
+        except (pdfium.PdfiumError, OSError, ValueError, OverflowError, IndexError) as error:
+            raise InvalidReceipt(
+                f"Trajet {position} – justificatif {numbers[position]} illisible. Utilisez une photo ou un PDF sans protection."
+            ) from error
     c.save()
     return dest.getvalue()

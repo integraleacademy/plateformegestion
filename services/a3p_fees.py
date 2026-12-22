@@ -16,7 +16,7 @@ from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, rend
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from .a3p_fees_pdf import sheet
+from .a3p_fees_pdf import InvalidReceipt, sheet
 
 bp = Blueprint("a3p_fees", __name__)
 PARIS = ZoneInfo("Europe/Paris")
@@ -25,6 +25,7 @@ LIMIT = 32 * 1024 * 1024
 FILE_LIMIT = 8 * 1024 * 1024
 MAX_TRIPS = 12
 MAX_RECEIPTS = 10
+DEFAULT_RATE = 30  # cents per kilometre, unless overridden for the session
 BASE = "/remboursements-a3p"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spaces (
@@ -51,8 +52,11 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS fee_proofs ON files(claim);
 CREATE TABLE IF NOT EXISTS events (
     claim TEXT REFERENCES claims(id), moment TEXT NOT NULL, actor TEXT NOT NULL, state TEXT NOT NULL, note TEXT);
+CREATE TABLE IF NOT EXISTS portal (
+    id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL UNIQUE);
+INSERT OR IGNORE INTO portal(id,token) VALUES(1,lower(hex(randomblob(32))));
 """
-PROOFS = {"start": "Compteur au départ", "end": "Compteur au retour", "receipt": "Justificatif", "rib": "RIB"}
+PROOFS = {"receipt": "Justificatif", "rib": "RIB"}
 
 
 def install(app, data_dir, load_sessions, send_email):
@@ -94,8 +98,8 @@ def database(write=False):
     conn.row_factory = row_dict
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        if not conn.execute("PRAGMA user_version").fetchone()["user_version"]:
-            conn.executescript("BEGIN IMMEDIATE;" + SCHEMA + "PRAGMA user_version=1; COMMIT;")
+        if conn.execute("PRAGMA user_version").fetchone()["user_version"] < 2:
+            conn.executescript("BEGIN IMMEDIATE;" + SCHEMA + "PRAGMA user_version=2; COMMIT;")
         with conn:
             if write:
                 conn.execute("BEGIN IMMEDIATE")
@@ -133,7 +137,7 @@ def guard():
 def common():
     return dict(csrf=session.get("fees_csrf"), frday=frday, amount=amount, km=km,
                 statuses=STATUSES, proofs=PROOFS, today=today().isoformat(), max_trips=MAX_TRIPS,
-                max_receipts=MAX_RECEIPTS)
+                max_receipts=MAX_RECEIPTS, default_rate=DEFAULT_RATE)
 
 
 @bp.after_request
@@ -171,6 +175,7 @@ class Invalid(ValueError):
 
 
 @bp.errorhandler(Invalid)
+@bp.errorhandler(InvalidReceipt)
 def invalid(error):
     return fail(str(error), 422)
 
@@ -209,7 +214,8 @@ def units(value, precision, label):
 def catalogue():
     result = {}
     for s in current_app.extensions["fees_services"][0]().get("sessions", []):
-        if s.get("formation") != "A3P" or not s.get("id"):
+        if (s.get("formation") != "A3P" or not s.get("id") or s.get("archived")
+                or s.get("cancelled") or s.get("deleted")):
             continue
         try:
             start, end = day(s.get("date_debut")), day(s.get("date_fin"))
@@ -232,9 +238,42 @@ def get_space(db, code):
     return db.execute("SELECT * FROM spaces WHERE id=?", (code,)).fetchone() or abort(404)
 
 
-def public_url(space):
-    path = url_for("a3p_fees.deposit", token=space["token"])
+def portal_token(db):
+    return db.execute("SELECT token FROM portal WHERE id=1").fetchone()["token"]
+
+
+def public_url(db):
+    path = url_for("a3p_fees.deposit", token=portal_token(db))
     return ("https://plateformegestion.onrender.com" if not current_app.testing else request.host_url.rstrip("/")) + path
+
+
+def periods(db):
+    """Public choices expose dates and rates only. Reserve closed periods, too."""
+    sessions = catalogue()
+    existing = db.execute("SELECT id,sid,start,end,rate,enabled,revision FROM spaces ORDER BY start DESC").fetchall()
+    by_period, known = {}, set()
+    for row in existing:
+        known.add(row["sid"])
+        if row["sid"] is None or row["sid"] in sessions:
+            by_period.setdefault((row["start"], row["end"]), row)
+    for sid, training in sessions.items():
+        if sid not in known:
+            start, end = training["start"], training["end"]
+            by_period.setdefault((start, end), dict(id=None, sid=sid, start=start, end=end,
+                                                  rate=DEFAULT_RATE, revision=1, enabled=True))
+    # Include the terms in the option value to detect a stale submission. Always
+    # look it up server-side, including after file processing, never parse a rate.
+    return {
+        f"{s['start']}_{s['end']}_{s['rate']}_{s['revision']}": s
+        for _, s in sorted(by_period.items(), reverse=True) if s["enabled"]
+    }
+
+
+def insert_space(db, sid, start, end, rate, deadline):
+    code = secrets.token_hex(8)
+    db.execute("INSERT INTO spaces(id,sid,start,end,rate,deadline,token) VALUES (?,?,?,?,?,?,?)",
+               (code, sid, start, end, rate, deadline, secrets.token_urlsafe(32)))
+    return code
 
 
 def redirect_space(code, message, category="success"):
@@ -248,6 +287,7 @@ def home():
     sid = request.args.get("sid", "")
     with database() as db:
         spaces = db.execute("SELECT * FROM spaces ORDER BY start DESC").fetchall()
+        link = public_url(db)
         current = next((s for s in spaces if (s["sid"] == sid if sid else s["id"] == request.args.get("space"))), None)
         if request.args.get("space") and not current:
             abort(404)
@@ -261,16 +301,18 @@ def home():
     available = sorted((s for key,s in sessions.items() if key not in known),
                        key=lambda s: (s["end"] < today().isoformat(), abs((date.fromisoformat(s["start"])-today()).days)))
     return render_template("fees/home.html", spaces=spaces, selected=current, choices=available, claims=claims,
-                           sid=sid, opened=active, public_url=public_url,
+                           sid=sid, link=link,
                            trainees=sessions.get(current["sid"], {}).get("students", []) if current else [])
 
 
-def settings(start, end):
+def settings(start, legacy_deadline=None):
     rate = units(request.form.get("rate"), 2, "Tarif")
     if not 1 <= rate <= 500:
         raise Invalid("Le tarif doit être compris entre 0,01 € et 5,00 € par kilomètre.")
-    deadline = day(request.form.get("deadline")) if request.form.get("deadline") else (
-        max(today(), date.fromisoformat(end)) + timedelta(days=30)).isoformat()
+    # A rate change must never reactivate a previously expired private link.
+    if not request.form.get("deadline"):
+        return rate, legacy_deadline or date.max.isoformat()
+    deadline = day(request.form["deadline"])
     if deadline < today().isoformat():
         raise Invalid("La clôture ne peut pas être antérieure à aujourd’hui.")
     if deadline < start:
@@ -290,15 +332,13 @@ def create():
         start, end = day(request.form.get("start")), day(request.form.get("end"))
     if start > end or not "2000" <= start[:4] <= end[:4] <= "2100":
         raise Invalid("Vérifiez la période de formation.")
-    rate, deadline = settings(start, end)
-    code = secrets.token_hex(8)
+    rate, deadline = settings(start)
     with database(True) as db:
-        match = db.execute("SELECT id FROM spaces WHERE sid=? OR (sid IS NULL AND start=? AND end=?)",
+        match = db.execute("SELECT id FROM spaces WHERE sid=? OR (start=? AND end=?)",
                            (sid, start, end)).fetchone()
         if match:
             return redirect_space(match["id"], "Un espace existe déjà pour cette session.")
-        db.execute("INSERT INTO spaces(id,sid,start,end,rate,deadline,token) VALUES (?,?,?,?,?,?,?)",
-                   (code, sid, start, end, rate, deadline, secrets.token_urlsafe(32)))
+        code = insert_space(db, sid, start, end, rate, deadline)
     return redirect_space(code, "Espace créé. Vous pouvez partager le lien avec les conducteurs.")
 
 
@@ -310,27 +350,27 @@ def configure(code):
             return fail("Les paramètres ont changé. Rechargez la page.", 409)
         action = request.form.get("action")
         if action == "save":
-            rate, deadline = settings(space["start"], space["end"])
+            rate, deadline = settings(space["start"], space["deadline"])
             db.execute("UPDATE spaces SET rate=?,deadline=?,revision=revision+1 WHERE id=?", (rate, deadline, code))
         elif action == "rotate":
             db.execute("UPDATE spaces SET token=?,revision=revision+1 WHERE id=?", (secrets.token_urlsafe(32), code))
         elif action in ("close", "open"):
-            if action == "open" and space["deadline"] < today().isoformat():
-                raise Invalid("Prolongez la date de clôture avant de rouvrir le dépôt.")
             db.execute("UPDATE spaces SET enabled=?,revision=revision+1 WHERE id=?", (int(action=="open"), code))
         else:
             abort(400)
     return redirect_space(code, "Paramètres enregistrés. Les fiches reçues restent inchangées.")
 
 
+@bp.post(BASE + "/inviter")
 @bp.post(BASE + "/<code>/inviter")
-def invite(code):
+def invite(code=None):
     with database() as db:
-        space = get_space(db, code)
-    if not active(space) or request.form.get("revision") != str(space["revision"]):
+        space = get_space(db, code) if code else None
+        link = public_url(db)
+    if space and (not space["enabled"] or request.form.get("revision") != str(space["revision"])):
         return fail("Le lien a changé ou n’est plus actif.", 409)
     email = email_field()
-    html = render_template("fees/invite.html", space=space, link=public_url(space))
+    html = render_template("fees/invite.html", space=space, link=link)
     ok, _ = current_app.extensions["fees_services"][1](email, "A3P | Votre fiche de remboursement des déplacements", html)
     if not ok:
         return redirect_space(code, "Envoi impossible. Copiez le lien pour le transmettre directement.", "error")
@@ -417,8 +457,6 @@ def submission(space):
                trip["departing"] < t["returning"] for t in trips):
             raise Invalid(f"Les kilomètres du trajet {pos} figurent déjà dans un autre trajet de cette fiche.")
         trips.append(trip)
-        add_files(f"start_{pos}", pos, "start")
-        add_files(f"end_{pos}", pos, "end")
         add_files(f"receipt_{pos}", pos, "receipt", MAX_RECEIPTS,
                   required=bool(trip["toll"] or trip["parking"]))
     totals = {k: sum(t[k] for t in trips) for k in ("distance", "allowance", "toll", "parking", "total")}
@@ -426,31 +464,48 @@ def submission(space):
                 **who, **totals), trips, files
 
 
-def pdf_response(content, filename):
-    return send_file(BytesIO(content), mimetype="application/pdf", as_attachment=True,
+def pdf_response(content, filename, *, inline=False):
+    return send_file(BytesIO(content), mimetype="application/pdf", as_attachment=not inline,
                      download_name=filename, conditional=False, etag=False)
 
 
 @bp.route("/public/frais-a3p/<token>", methods=["GET", "POST"])
 def deposit(token):
     with database() as db:
-        space = db.execute("SELECT * FROM spaces WHERE token=?", (token,)).fetchone()
-        if not space or not active(space):
-            return fail("Ce lien de dépôt est fermé ou introuvable. Demandez un lien actif à votre formateur.", 410)
-        if request.method != "POST":
-            return render_template("fees/deposit.html", space=space)
-        if request.form.get("revision") != str(space["revision"]):
-            return fail("Le tarif ou les dates ont changé. Rechargez la page pour les vérifier.", 409)
+        shared = token == portal_token(db)
+        if shared:
+            choices = periods(db)
+            if request.method != "POST":
+                return render_template("fees/deposit.html", space=None, periods=choices)
+            period = request.form.get("period", "")
+            space = choices.get(period)
+            if not space:
+                return fail("Sélectionnez une session disponible. Si les dates ou le tarif ont changé, rechargez la page.", 409)
+        else:
+            # Previously distributed links stay limited to their own session.
+            space = db.execute("SELECT * FROM spaces WHERE token=?", (token,)).fetchone()
+            if not space or not active(space):
+                return fail("Ce lien de dépôt est fermé ou introuvable. Demandez le lien permanent à votre formateur.", 410)
+            if request.method != "POST":
+                return render_template("fees/deposit.html", space=space)
+            if request.form.get("revision") != str(space["revision"]):
+                return fail("Le tarif ou les dates ont changé. Rechargez la page pour les vérifier.", 409)
         # Limit the worst-case storage exposure of a leaked group link.
         cutoff = (datetime.now(PARIS) - timedelta(hours=1)).isoformat()
         if db.execute("SELECT count(*) AS n FROM claims WHERE space=? AND created>?", (space["id"], cutoff)).fetchone()["n"] >= 60:
             return fail("Trop de dépôts rapprochés. Merci de réessayer un peu plus tard.", 429)
     claim, trips, files = submission(space)
-    receipt = sheet(space, claim, trips)
+    receipts = [(pos, mime, data) for pos, kind, mime, data in files if kind == "receipt"]
+    receipt = sheet(space, claim, trips, receipts)
     with database(True) as db:
-        current = get_space(db, space["id"])
-        if not active(current) or current["revision"] != space["revision"] or current["token"] != token:
-            return fail("Le lien a changé pendant le dépôt. Vérifiez auprès du formateur.", 409)
+        if shared:
+            current = periods(db).get(period)
+            if (not current or current["sid"] != space["sid"] or token != portal_token(db)):
+                return fail("La session a changé pendant le dépôt. Rechargez la page pour vérifier le tarif et les dates.", 409)
+        else:
+            current = get_space(db, space["id"])
+            if not active(current) or current["revision"] != space["revision"] or current["token"] != token:
+                return fail("Le lien a changé pendant le dépôt. Vérifiez auprès du formateur.", 409)
         # Leave room for the rest of the platform on the shared persistent disk.
         storage = shutil.disk_usage(Path(current_app.config["A3P_FEES_DB"]).parent)
         if storage.free < 128 * 1024**2 + 2 * sum(len(f[-1]) for f in files):
@@ -461,6 +516,10 @@ def deposit(token):
                 (claim["plate"], t["day"], t["returning"], t["departing"])).fetchone()
             if match:
                 return fail("Ces kilomètres ont déjà été déclarés pour ce véhicule. Vérifiez les trajets avec votre formateur.", 409)
+        if shared:
+            # Create an unconfigured session only after a real, valid submission.
+            claim["space"] = current["id"] or insert_space(
+                db, current["sid"], current["start"], current["end"], current["rate"], date.max.isoformat())
         db.execute("""INSERT INTO claims(id,space,created,firstname,lastname,email,plate,rate,distance,allowance,toll,parking,total,rib_on_file)
                    VALUES(:id,:space,:created,:firstname,:lastname,:email,:plate,:rate,:distance,:allowance,:toll,:parking,:total,:rib_on_file)""", claim)
         db.executemany("""INSERT INTO trips(claim,position,day,origin,destination,departing,[returning],distance,allowance,toll,parking,total)
@@ -494,41 +553,67 @@ def detail(ref):
         space = get_space(db, claim["space"])
         trips = db.execute("SELECT * FROM trips WHERE claim=? ORDER BY position", (ref,)).fetchall()
         if request.endpoint == "a3p_fees.pdf":
-            return pdf_response(sheet(space, claim, trips), "Frais-A3P-" + ref + ".pdf")
-        files = db.execute("SELECT id,position,kind,mime FROM files WHERE claim=? ORDER BY id", (ref,)).fetchall()
-        events = db.execute("SELECT * FROM events WHERE claim=? ORDER BY rowid", (ref,)).fetchall()
-    return render_template("fees/detail.html", claim=claim, space=space, trips=trips, files=files, events=events)
+            receipts = [(r["position"], r["mime"], r["payload"]) for r in db.execute(
+                "SELECT position,mime,payload FROM files WHERE claim=? AND kind='receipt' ORDER BY position,id", (ref,))]
+            return pdf_response(sheet(space, claim, trips, receipts), "Frais-A3P-" + ref + ".pdf",
+                                inline=request.args.get("preview") == "1")
+        files = db.execute("SELECT id,position,kind,mime FROM files WHERE claim=? AND kind IN ('receipt','rib') ORDER BY id",
+                           (ref,)).fetchall()
+        events = db.execute("SELECT rowid,* FROM events WHERE claim=? ORDER BY rowid", (ref,)).fetchall()
+    return render_template("fees/detail.html", claim=claim, space=space, trips=trips, files=files, events=events,
+                           last_trip=max(t["day"] for t in trips))
 
 
 @bp.get(BASE + "/fiche/<ref>/justificatif/<int:file_id>")
 def proof(ref, file_id):
     with database() as db:
-        f = db.execute("SELECT * FROM files WHERE claim=? AND id=?", (ref, file_id)).fetchone() or abort(404)
+        f = db.execute("SELECT * FROM files WHERE claim=? AND id=? AND kind IN ('receipt','rib')",
+                       (ref, file_id)).fetchone() or abort(404)
     ext = "jpg" if f["mime"] == "image/jpeg" else "pdf"
-    return send_file(BytesIO(f["payload"]), mimetype=f["mime"], as_attachment=True, conditional=False,
+    return send_file(BytesIO(f["payload"]), mimetype=f["mime"], as_attachment=request.args.get("download") == "1", conditional=False,
                      etag=False, download_name=f"A3P-{ref}-{f['kind']}-{file_id}.{ext}")
 
 
 @bp.post(BASE + "/fiche/<ref>/statut")
 def review(ref):
-    next_status = request.form.get("status")
-    allowed = {"pending": ("approved", "rejected"), "approved": ("paid", "pending")}
-    reason, actor = "", session.get("admin_email") or "Administration"
+    action = request.form.get("status")
+    allowed = {"pending": ("approved", "rejected", "approve_paid"),
+               "approved": ("paid", "pending"), "paid": ("correct_paid",)}
+    actor = session.get("admin_email") or "Administration"
     stamp = now()
     with database(True) as db:
         claim = fetch_claim(db, ref)
-        if claim["status"] != request.form.get("previous") or next_status not in allowed.get(claim["status"], ()):
+        if claim["status"] != request.form.get("previous") or action not in allowed.get(claim["status"], ()):
             return fail("Ce changement n’est plus possible. Rechargez la fiche pour vérifier son état.", 409)
-        reviewer = claim["reviewer"]
-        if next_status == "approved":
+        reviewer, reviewed, paid = claim["reviewer"], claim["reviewed"], None
+        reason = note = ""
+        if action in ("approved", "approve_paid"):
             reviewer = field("reviewer", "Nom du formateur ayant validé la mission", 90)
-        if next_status == "rejected":
+            reviewed, note = stamp, reviewer
+        elif action == "rejected":
             reason = field("reason", "Motif de refus", 300)
+            reviewed, note = stamp, reason
+        elif action == "pending":
+            reviewer = reviewed = None
+        if action in ("paid", "approve_paid", "correct_paid"):
+            paid = day(request.form.get("paid_on"))
+            last_trip = db.execute("SELECT MAX(day) AS day FROM trips WHERE claim=?", (ref,)).fetchone()["day"]
+            if not last_trip <= paid <= today().isoformat():
+                raise Invalid("La date de remboursement doit être comprise entre la dernière mission et aujourd’hui.")
+            reference = (field("payment_ref", "Référence de paiement", 90)
+                         if request.form.get("payment_ref", "").strip() else "")
+            if action == "correct_paid":
+                last = db.execute("SELECT MAX(rowid) AS n FROM events WHERE claim=?", (ref,)).fetchone()["n"]
+                if request.form.get("event_id") != str(last):
+                    return fail("Le remboursement a déjà été modifié. Rechargez la fiche.", 409)
+            if action == "approve_paid":
+                db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (ref, stamp, actor, "approved", reviewer))
+            note = ("Correction · " if action == "correct_paid" else "") + "Versement du " + frday(paid)
+            if reference:
+                note += " · Réf. " + reference
+        next_status = "paid" if paid else action
         db.execute("UPDATE claims SET status=?,reason=?,reviewer=?,reviewed=?,paid=? WHERE id=?",
-                   (next_status, reason, reviewer if next_status in ("approved","paid") else None,
-                    claim["reviewed"] if next_status == "paid" else stamp if next_status != "pending" else None,
-                    stamp if next_status == "paid" else None, ref))
-        note = reviewer if next_status == "approved" else reason
+                   (next_status, reason, reviewer, reviewed, paid, ref))
         db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (ref,stamp,actor,next_status,note))
-    flash("Statut enregistré. Aucun virement n’est déclenché." if next_status=="paid" else "Statut enregistré.", "fees-success")
+    flash(f"Remboursement du {frday(paid)} enregistré. Aucun virement déclenché." if paid else "Statut enregistré.", "fees-success")
     return redirect(url_for("a3p_fees.detail", ref=ref), code=303)

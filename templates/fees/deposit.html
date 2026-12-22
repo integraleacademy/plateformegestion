@@ -7,20 +7,35 @@
   <p id="receipt-number"></p>
   <p>L’équipe va vérifier vos trajets et justificatifs. Téléchargez votre exemplaire avant de quitter cette page.</p>
   <div class="actions centered">
-    <a class="button navy" id="receipt">{{ icon('pdf') }} Télécharger ma fiche</a>
+    <a class="button navy" id="receipt">{{ icon('pdf') }} Télécharger ma fiche et mes justificatifs</a>
     <a class="button" href="{{ request.path }}">Déposer une autre fiche</a>
   </div>
 </section>
 <div id="entry">
   <div class="heading">
-    <p class="eyebrow">A3P · Du {{ frday(space.start) }} au {{ frday(space.end) }}</p>
+    <p class="eyebrow">Missions A3P{% if space %} · Du {{ frday(space.start) }} au {{ frday(space.end) }}{% endif %}</p>
     <h1>Mes frais de déplacement</h1>
     <p>Seul le conducteur remplit la fiche. Vous pouvez ajouter plusieurs trajets effectués avec le même véhicule.</p>
   </div>
-  {% if space.start > today %}<p class="notice">Vous pourrez déclarer vos trajets à partir du {{ frday(space.start) }}. Pensez à photographier le compteur avant de partir et au retour.</p>{% endif %}
-  <form method="post" enctype="multipart/form-data" id="claim" action="{{ request.path }}" data-rate="{{ space.rate }}" data-max="{{ max_trips }}">
-    {{ hidden(space.revision) }}
-    <div class="columns">
+  {% if space and space.start > today %}<p class="notice">Vous pourrez déclarer vos trajets à partir du {{ frday(space.start) }}.</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" id="claim" action="{{ request.path }}" data-rate="{{ space.rate if space else 0 }}" data-max="{{ max_trips }}">
+    {{ hidden(space.revision if space else none) }}
+    {% if not space %}
+      <section class="panel period">
+        <label for="period">Dates de ma formation A3P</label>
+        <select id="period" name="period" required>
+          <option value="">Choisir ma session</option>
+          {% for key, s in periods.items() if s.start <= today %}
+            <option value="{{ key }}" data-start="{{ s.start }}" data-end="{{ [s.end,today]|min }}" data-rate="{{ s.rate }}">Du {{ frday(s.start) }} au {{ frday(s.end) }}{% if today <= s.end %} · En cours{% endif %}</option>
+          {% endfor %}
+          {% for key, s in periods.items()|reverse if s.start > today %}
+            <option disabled>Du {{ frday(s.start) }} au {{ frday(s.end) }} · À venir</option>
+          {% endfor %}
+        </select>
+        <p class="hint">Sélectionnez la période complète de votre formation. Si elle ne figure pas dans la liste, contactez votre formateur.</p>
+      </section>
+    {% endif %}
+    <div class="columns" id="claim-fields" {% if not space %}hidden{% endif %}>
       <div class="stack">
         <section class="panel stack">
           <h2><span class="step">1</span> Mes coordonnées</h2>
@@ -48,15 +63,15 @@
       <aside class="sticky stack">
         <div class="share stack">
           <h2>Ma fiche</h2>
-          <p>{{ amount(space.rate) }} €/km · Carburant compris</p>
+          <p><span id="rate">{{ amount(space.rate) if space else '' }}</span> €/km · Carburant compris</p>
           <div class="bill" aria-live="polite">
             <div><span id="distance">0 km</span><strong id="allowance">0,00 €</strong></div>
             <div>Péages <strong id="toll">0,00 €</strong></div>
             <div>Parking <strong id="parking">0,00 €</strong></div>
             <div class="sum">Total estimé <strong id="total">0,00 €</strong></div>
           </div>
-          <p>Déposez votre fiche jusqu’au {{ frday(space.deadline) }} inclus. Le montant sera vérifié par l’équipe.</p>
-          <button class="button gold" type="submit" id="submit-claim" {% if space.start > today %}disabled{% endif %}>Envoyer ma fiche {{ icon('arrow') }}</button>
+          <p>{% if space and space.deadline != '9999-12-31' %}Déposez votre fiche jusqu’au {{ frday(space.deadline) }} inclus. {% endif %}L’équipe vérifiera les montants. Les justificatifs seront joints à votre PDF. Le RIB restera séparé.</p>
+          <button class="button gold" type="submit" id="submit-claim" {% if space and space.start > today %}disabled{% endif %}>Envoyer ma fiche {{ icon('arrow') }}</button>
         </div>
         <div id="error" class="notice fees-error" role="alert" tabindex="-1" hidden></div>
         <p id="progress" role="status" hidden></p>
@@ -68,14 +83,12 @@
 <template id="trip-template">
   <fieldset class="trip stack">
     <div class="bar"><h3>Trajet <span data-number></span></h3><button class="quiet remove" type="button">{{ icon('close') }} Retirer</button></div>
-    <label>Date de la mission<input type="date" data-field="day" required min="{{ space.start }}" max="{{ [space.end,today]|min }}"></label>
+    <label>Date de la mission<input type="date" data-field="day" required {% if space %}min="{{ space.start }}" max="{{ [space.end,today]|min }}"{% endif %}></label>
     <div class="fields">
       <label>Lieu de départ<input data-field="origin" maxlength="90" placeholder="Ex. Puget-sur-Argens" required></label>
       <label>Destination et étapes<input data-field="destination" maxlength="140" placeholder="Ex. Antibes, puis Nice" required></label>
       <label>Compteur au départ (km)<input data-field="departing" inputmode="decimal" placeholder="Ex. 42 100" required></label>
       <label>Compteur au retour (km)<input data-field="returning" inputmode="decimal" placeholder="Ex. 42 202" required></label>
-      <label>Photo du compteur au départ<input type="file" required data-file="start" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
-      <label>Photo du compteur au retour<input type="file" required data-file="end" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"></label>
       <label>Péages (€)<input data-field="toll" placeholder="0,00" inputmode="decimal"></label>
       <label>Parking (€)<input data-field="parking" placeholder="0,00" inputmode="decimal"></label>
     </div>

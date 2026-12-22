@@ -3,9 +3,9 @@
 <div style="padding:24px 28px;background:#12233b;color:#f5c568;font-weight:bold">INTÉGRALE ACADEMY · A3P</div>
 <div style="padding:24px 28px"><h1 style="font-size:23px;margin-top:0">Vos frais de déplacement</h1>
 <p>Bonjour,</p>
-<p>Vous avez utilisé votre véhicule personnel pendant la formation A3P du <strong>{{ frday(space.start) }} au {{ frday(space.end) }}</strong> ? Remplissez votre fiche avant la fermeture du dépôt le {{ frday(space.deadline) }} inclus.</p>
-<p>Le montant prévu est de <strong>{{ amount(space.rate) }} €/km</strong>, carburant compris. Les péages et le stationnement s’ajoutent sur justificatifs.</p>
-<p>Préparez vos photos du compteur au départ et au retour, vos tickets et votre RIB si vous ne l’avez pas déjà transmis. Seul le conducteur dépose une fiche par véhicule.</p>
+<p>Vous avez utilisé votre véhicule personnel dans le cadre des missions A3P ? Ouvrez le lien permanent et choisissez les dates de votre formation{% if space %} du <strong>{{ frday(space.start) }} au {{ frday(space.end) }}</strong>{% endif %}.</p>
+<p>Indiquez les kilométrages de départ et de retour de chaque mission. L’indemnité{% if space %} de <strong>{{ amount(space.rate) }} €/km</strong>{% endif %} comprend le carburant. Les péages et le stationnement sont remboursés en plus sur justificatifs.</p>
+<p>Joignez vos tickets et votre RIB si vous ne l’avez pas encore transmis. Seul le conducteur dépose une fiche par véhicule.</p>
 <p style="margin:28px 0"><a style="display:inline-block;background:#f5c568;color:#13243e;padding:12px 20px;text-decoration:none;font-weight:bold;border-radius:10px" href="{{ link }}">Remplir ma fiche de frais</a></p>
 <p style="font-size:13px;color:#516378">Si le bouton ne s’ouvre pas, copiez ce lien dans votre navigateur.</p>
 <p style="font-size:12px;word-break:break-all"><a href="{{ link }}">{{ link }}</a></p>

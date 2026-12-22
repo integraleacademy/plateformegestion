@@ -3,14 +3,34 @@
 {% block title %}Fiche {{ c.id }}{% endblock %}
 {% block nav %}<a class="quiet" href="{{ url_for('a3p_fees.home',space=c.space) }}">{{ icon('back') }} Les fiches</a>{% endblock %}
 {% macro file_link(f,number=none) -%}
-  <a class="attachment" href="{{ url_for('a3p_fees.proof',ref=c.id,file_id=f.id) }}">{{ icon('pdf') }} {{ proofs[f.kind] }}{% if number %} {{ number }}{% endif %} · {{ 'PDF' if f.mime == 'application/pdf' else 'JPG' }}</a>
+  {% set name=proofs[f.kind] ~ (' ' ~ number if number else '') %}
+  {% set url=url_for('a3p_fees.proof',ref=c.id,file_id=f.id) %}
+  <span class="file-actions">
+    <a class="attachment" href="{{ url }}" target="_blank" rel="noopener noreferrer" title="Ouvrir dans un nouvel onglet">{{ icon('outside') }} {{ name }} · {{ 'PDF' if f.mime == 'application/pdf' else 'JPG' }}</a>
+    <a class="attachment save-file" href="{{ url }}?download=1" download aria-label="Télécharger {{ name }}" title="Télécharger {{ name }}">{{ icon('pdf') }}</a>
+  </span>
+{%- endmacro %}
+{% macro payment_fields(action,caption) -%}
+  <div class="stack payment">
+    <label>Date du remboursement<input type="date" name="paid_on" min="{{ last_trip }}" max="{{ today }}" value="{{ c.paid[:10] if c.paid else today }}" required></label>
+    <label>Référence du paiement <span class="sub">Facultatif</span><input name="payment_ref" maxlength="90" placeholder="Ex. Référence du virement"></label>
+    <p class="hint">À renseigner une fois les fonds versés. Aucun virement ne sera déclenché.</p>
+    <button type="submit" class="button navy" name="status" value="{{ action }}" data-confirm="Confirmer que les {{ amount(c.total) }} € ont déjà été versés à la date indiquée ?">{{ icon('check') }} {{ caption }}</button>
+  </div>
 {%- endmacro %}
 {% block body %}
   <div class="bar heading">
     <div><p class="eyebrow">Fiche {{ c.id }} · Déposée le {{ frday(c.created) }}</p>
       <h1>{{ c.firstname }} {{ c.lastname }}</h1>
       <p>Session A3P du {{ frday(space.start) }} au {{ frday(space.end) }}</p></div>
-    <a class="button navy" href="{{ url_for('a3p_fees.pdf',ref=c.id) }}">{{ icon('pdf') }} Télécharger la fiche PDF</a>
+    <div class="pdf-tools">
+      <div class="actions">
+        <a class="button" href="{{ url_for('a3p_fees.pdf',ref=c.id,preview=1) }}" target="_blank" rel="noopener noreferrer">{{ icon('outside') }} Voir le PDF</a>
+        <a class="button navy" href="{{ url_for('a3p_fees.pdf',ref=c.id) }}">{{ icon('pdf') }} Télécharger la fiche PDF</a>
+      </div>
+      {% set count=files|selectattr('kind','equalto','receipt')|list|length %}
+      <small>{{ count ~ ' justificatif' ~ ('s' if count > 1 else '') ~ ' en annexe' if count else 'Aucun justificatif de frais' }} · RIB séparé</small>
+    </div>
   </div>
   <div class="columns">
     <div class="stack">
@@ -37,7 +57,6 @@
           <div>Stationnement <strong>{{ amount(t.parking) }} €</strong></div>
           <div class="sum">Total du trajet <strong>{{ amount(t.total) }} €</strong></div>
         </div>
-        <div class="actions">{% for f in files if f.position==t.position and f.kind!='receipt' %}{{ file_link(f) }}{% endfor %}</div>
         {% set receipts=files|selectattr('position','equalto',t.position)|selectattr('kind','equalto','receipt')|list %}
         {% if receipts %}
           <div class="receipts">
@@ -50,7 +69,7 @@
     </div>
     <aside class="stack sticky">
       <div class="share stack">
-        <span class="pill {{ c.status }}">{{ statuses[c.status] }}</span>
+        <span class="pill {{ c.status }}">{{ statuses[c.status] }}{% if c.paid %} le {{ frday(c.paid) }}{% endif %}</span>
         <div class="bill">
           <div>{{ km(c.distance) }} km à {{ amount(c.rate) }} € <strong>{{ amount(c.allowance) }} €</strong></div>
           <div>Péages et parking <strong>{{ amount(c.toll+c.parking) }} €</strong></div>
@@ -65,10 +84,12 @@
           {% if c.status=='pending' %}
           <label>Formateur ayant validé la mission<input required name="reviewer" maxlength="90" placeholder="Nom du formateur"></label>
           <button type="submit" class="button navy" name="status" value="approved">{{ icon('check') }} Valider {{ amount(c.total) }} €</button>
+          <details class="payment-details"><summary>Déjà remboursée ? Saisir la date</summary>
+            {{ payment_fields('approve_paid','Valider et marquer comme remboursée') }}
+          </details>
           {% else %}
-          <p>À utiliser après le virement. Cette action met à jour le suivi uniquement.</p>
-          <button type="submit" class="button navy" name="status" value="paid" data-confirm="Confirmer que les {{ amount(c.total) }} € ont déjà été versés ?">{{ icon('check') }} Marquer comme remboursée</button>
-          <button class="button" type="submit" name="status" value="pending">Renvoyer au contrôle</button>
+          {{ payment_fields('paid','Marquer comme remboursée') }}
+          <button class="button" type="submit" name="status" value="pending" formnovalidate>Renvoyer au contrôle</button>
           {% endif %}
         </form>
         {% if c.status=='pending' %}
@@ -81,6 +102,14 @@
           </form>
         </details>
         {% endif %}
+        {% elif c.status=='paid' %}
+        <details class="payment-details"><summary>Corriger la date ou la référence</summary>
+          <form method="post" action="{{ url_for('a3p_fees.review',ref=c.id) }}">
+            {{ hidden() }}<input type="hidden" name="previous" value="paid">
+            <input type="hidden" name="event_id" value="{{ events[-1].rowid if events else 'None' }}">
+            {{ payment_fields('correct_paid','Enregistrer la correction') }}
+          </form>
+        </details>
         {% endif %}
         {% if events %}
           <h3>Historique</h3>

@@ -77,6 +77,15 @@
         </div>
       </div>
       <section class="panel stack">
+        {% if alert %}
+          {% if alert.sent %}
+            <small>{{ icon('mail') }} Alerte envoyée à Aurélie le {{ frday(alert.sent) }} à {{ alert.sent[11:16] }}</small>
+          {% elif alert.attempts %}
+            <small>{{ icon('mail') }} Alerte à Aurélie en attente de confirmation. Nouvelle tentative automatique si nécessaire.</small>
+          {% else %}
+            <small>{{ icon('mail') }} Envoi de l’alerte à Aurélie en attente.</small>
+          {% endif %}
+        {% endif %}
         {% if c.status in ('pending','approved') %}
         <h2>{{ 'Contrôle de la fiche' if c.status=='pending' else 'Suivi du paiement' }}</h2>
         <form class="stack" method="post" action="{{ url_for('a3p_fees.review',ref=c.id) }}">

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f3f6fa;font:16px/1.5 Arial,sans-serif;color:#14263f">
+  <div style="max-width:540px;margin:0 auto;border-radius:16px;background:#fff;overflow:hidden">
+    <div style="padding:20px 26px;background:#12233b;color:#f5c568;font-size:13px;font-weight:bold;letter-spacing:1px">INTÉGRALE ACADEMY &nbsp; / &nbsp; MISSIONS A3P</div>
+    <div style="padding:24px 26px">
+      <h1 style="font-size:23px;line-height:1.25;margin:0 0 20px">Remboursement à traiter</h1>
+      <p>Bonjour Aurélie,</p>
+      <p style="overflow-wrap:anywhere"><strong>{{ claim.firstname }} {{ claim.lastname }}</strong> a déposé une demande de remboursement pour la session A3P du {{ frday(claim.start) }} au {{ frday(claim.end) }}.</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f6fa;border-radius:10px;color:#14263f">
+        <tr><td style="padding:14px 16px 3px;font-size:14px">Montant demandé</td>
+          <td align="right" style="padding:14px 16px 3px;font-size:14px">Distance</td></tr>
+        <tr><td style="padding:0 16px 14px;font-size:23px;font-weight:bold">{{ amount(claim.total) }}&nbsp;€</td>
+          <td align="right" style="padding:0 16px 14px;font-size:20px;font-weight:bold">{{ km(claim.distance) }}&nbsp;km</td></tr>
+      </table>
+      <p>La fiche et les justificatifs sont disponibles dans ton espace de gestion.</p>
+      <p style="margin:24px 0"><a href="{{ link }}" style="display:inline-block;background:#f5c568;color:#13243e;padding:13px 22px;text-decoration:none;font-weight:bold;border-radius:10px">Traiter la demande</a></p>
+      <p style="margin:0;color:#52647a;font-size:13px">Fiche n° {{ claim.id }} · Connexion administrateur requise</p>
+    </div>
+  </div>
+</body>
+</html>

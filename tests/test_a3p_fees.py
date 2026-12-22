@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import BytesIO
 import json
 import re
+import threading
 
 import pytest
 from PIL import Image
@@ -99,7 +101,13 @@ def test_anonymous_deposit_is_write_only(env):
     page = public.get(link).text
     for text in (ref,"private@example.test","roster@example.test","Durand","AB123CD","46,20"):
         assert text not in page
-    assert not sent
+    assert len(sent) == 1
+    recipient, subject, html = sent[0]
+    assert recipient == "aurelie@integraleacademy.com" and "A3P" in subject and ref in subject
+    assert "Camille Durand" in html and "46,20" in html and "102&nbsp;km" in html
+    assert f'href="https://plateformegestion.onrender.com{root}"' in html
+    assert all(value not in html for value in (link, "private@example.test", "AB123CD", "RIB", "/justificatif/"))
+    assert "Alerte envoyée à Aurélie" in admin.get(root).text
     for path in [root, root+"/pdf", root+"/justificatif/1", BASE+"/"+space["id"]+"/vierge.pdf"]:
         assert public.get(path).status_code==302
         assert admin.get(path).status_code==200
@@ -111,6 +119,7 @@ def test_anonymous_deposit_is_write_only(env):
     assert public.get(link).status_code==200
     assert send(public,link).status_code==409
     assert send(public,link,form([trip(departing="146",returning="222")], plate="ab123cd")).status_code==409
+    assert len(sent) == 1
 
 
 def test_link_access_and_rate_changes(env):
@@ -154,13 +163,13 @@ def test_status_sequence_rejection_and_resubmission(env):
     assert change("approved","paid")==422
     assert change("approved","paid",paid_on=str(fees.today()))==303
     assert change("paid","pending")==409
-    assert not sent
+    assert len(sent) == 2  # Each accepted deposit, never a status change.
     pdf = admin.get(BASE+"/fiche/"+ref+"/pdf")
     assert "Remboursée" in PdfReader(BytesIO(pdf.data)).pages[0].extract_text()
 
 
 def test_invalid_inputs_do_not_create_partial_files(env):
-    _,public,_,link,_ = env
+    _,public,_,link,sent = env
     for row in [trip(returning="99"),trip(day=str(fees.today()+timedelta(days=1))),
                 trip(day=str(fees.today()-timedelta(days=100))),trip(toll="-3"),
                 trip(parking="nan"),trip(returning="102.11"), trip(origin="")]:
@@ -172,8 +181,9 @@ def test_invalid_inputs_do_not_create_partial_files(env):
     assert send(public,link,form(receipt_1=(BytesIO(b"fake"),"not.jpg"))).status_code==422
     assert send(public,link,form(receipt_1=(BytesIO(b"%PDF-1.6 fake %%EOF"),"bad.pdf"))).status_code==422
     assert send(public,link,form([trip(),trip()])).status_code==422
+    assert not sent
     with app.app.app_context(), fees.database() as db:
-        for table in ("claims","trips","files"):
+        for table in ("claims","trips","files","claim_alerts"):
             assert db.execute("SELECT * FROM "+table).fetchone() is None
 
 
@@ -380,4 +390,72 @@ def test_payment_effective_date_correction_and_history(env):
     assert mark(str(today), **correction) == 303 and mark(str(today), **correction) == 409
     page = admin.get(root).text
     assert "VIR-001" in page and "VIR-002" in page and "Remboursée le " + fees.frday(str(today)) in page
-    assert not sent
+    assert len(sent) == 1
+
+
+def test_portal_alert_per_claim_across_workers(env, monkeypatch):
+    admin, public, _, _, sent = env
+    link = portal(admin)
+    selected, = choices(public, link)
+    wake = threading.Event()
+    monkeypatch.setitem(app.app.extensions, "fees_alert_wake", wake)
+    result = send(public, link, form([trip(), trip(departing="202", returning="250")],
+                  period=selected, lastname="<b>Exemple</b>", recipient="other@example.test"))
+    assert result.status_code == 200 and wake.is_set() and not sent
+    ref = result.headers["X-Reference"]
+    def drain():
+        with app.app.app_context():
+            return fees.deliver_alert()
+    with ThreadPoolExecutor(2) as workers:
+        jobs = [workers.submit(drain) for _ in range(2)]
+        assert sorted(job.result() for job in jobs) == [False, True]
+    assert len(sent) == 1 and not drain()
+    recipient, subject, html = sent[0]
+    assert recipient == "aurelie@integraleacademy.com" and ref in subject and ref in html
+    assert "150&nbsp;km" in html and "76,20" in html and "&lt;b&gt;Exemple&lt;/b&gt;" in html
+    assert "other@example.test" not in html and "Exemple" not in subject
+    assert "Alerte envoyée à Aurélie" in admin.get(BASE + "/fiche/" + ref).text
+
+
+@pytest.mark.parametrize("raised", [False, True])
+def test_failed_mail_preserves_receipt_and_retries_only_once_ready(env, monkeypatch, raised):
+    admin, public, _, link, sent = env
+    roster, success = app.app.extensions["fees_services"]
+    def outage(*args):
+        # A separate connection must already see the committed trip and its files.
+        with fees.database() as db:
+            assert db.execute("SELECT COUNT(*) AS n FROM files").fetchone()["n"] == 1
+        sent.append(args)
+        if raised:
+            raise TimeoutError()
+        return False, "offline"
+    monkeypatch.setitem(app.app.extensions, "fees_services", (roster, outage))
+    result = send(public, link)
+    assert result.status_code == 200 and result.mimetype == "application/pdf" and len(sent) == 1
+    ref = result.headers["X-Reference"]
+    path = BASE + "/fiche/" + ref
+    assert "Nouvelle tentative automatique" in admin.get(path).text
+    assert send(public, link).status_code == 409 and len(sent) == 1
+    monkeypatch.setitem(app.app.extensions, "fees_services", (roster, success))
+    with app.app.app_context():
+        assert not fees.deliver_alert()
+        with fees.database(True) as db:
+            db.execute("UPDATE claim_alerts SET due=0 WHERE claim=?", (ref,))
+        assert fees.deliver_alert() and not fees.deliver_alert()
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert "Alerte envoyée à Aurélie" in admin.get(path).text
+
+
+def test_alert_migration_does_not_notify_for_existing_claims(env):
+    admin, public, _, link, sent = env
+    old_portal = portal(admin)
+    ref = send(public, link).headers["X-Reference"]
+    with app.app.app_context(), fees.database(True) as db:
+        db.execute("DROP TABLE claim_alerts")
+        db.execute("PRAGMA user_version=2")
+    sent.clear()
+    with app.app.app_context():
+        assert not fees.deliver_alert()
+    assert portal(admin) == old_portal
+    detail = admin.get(BASE + "/fiche/" + ref)
+    assert detail.status_code == 200 and "Alerte envoyée" not in detail.text and not sent

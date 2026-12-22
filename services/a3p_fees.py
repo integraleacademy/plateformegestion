@@ -10,6 +10,8 @@ import re
 import secrets
 import shutil
 import sqlite3
+import threading
+import time
 
 from flask import (Blueprint, abort, current_app, flash, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
@@ -26,6 +28,8 @@ FILE_LIMIT = 8 * 1024 * 1024
 MAX_TRIPS = 12
 MAX_RECEIPTS = 10
 DEFAULT_RATE = 30  # cents per kilometre, unless overridden for the session
+ALERT_RECIPIENT = "aurelie@integraleacademy.com"
+PLATFORM_URL = "https://plateformegestion.onrender.com"
 BASE = "/remboursements-a3p"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spaces (
@@ -55,6 +59,10 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS portal (
     id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL UNIQUE);
 INSERT OR IGNORE INTO portal(id,token) VALUES(1,lower(hex(randomblob(32))));
+CREATE TABLE IF NOT EXISTS claim_alerts (
+    claim TEXT PRIMARY KEY REFERENCES claims(id), attempts INTEGER NOT NULL DEFAULT 0,
+    due INTEGER NOT NULL DEFAULT 0, sent TEXT);
+CREATE INDEX IF NOT EXISTS fee_alert_due ON claim_alerts(due) WHERE sent IS NULL;
 """
 PROOFS = {"receipt": "Justificatif", "rib": "RIB"}
 
@@ -98,8 +106,8 @@ def database(write=False):
     conn.row_factory = row_dict
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        if conn.execute("PRAGMA user_version").fetchone()["user_version"] < 2:
-            conn.executescript("BEGIN IMMEDIATE;" + SCHEMA + "PRAGMA user_version=2; COMMIT;")
+        if conn.execute("PRAGMA user_version").fetchone()["user_version"] < 3:
+            conn.executescript("BEGIN IMMEDIATE;" + SCHEMA + "PRAGMA user_version=3; COMMIT;")
         with conn:
             if write:
                 conn.execute("BEGIN IMMEDIATE")
@@ -116,6 +124,63 @@ def pending_count():
     except (OSError, sqlite3.Error):
         current_app.logger.warning("A3P fees counter unavailable")
     return 0
+
+
+def deliver_alert(ref=None):
+    """Lease one committed alert across workers. Never hold the DB lock during delivery."""
+    stamp = int(time.time())
+    with database(True) as db:
+        row = db.execute("""
+            SELECT c.id, a.attempts, c.firstname, c.lastname, c.total, c.distance, s.start, s.end
+            FROM claim_alerts a JOIN claims c ON c.id=a.claim JOIN spaces s ON s.id=c.space
+            WHERE a.sent IS NULL AND a.due<=? AND (? IS NULL OR a.claim=?)
+            ORDER BY a.due, a.rowid LIMIT 1""", (stamp, ref, ref)).fetchone()
+        if not row:
+            return False
+        ref = row["id"]
+        attempt = row["attempts"] + 1
+        db.execute("UPDATE claim_alerts SET due=?, attempts=? WHERE claim=?", (stamp + 300, attempt, ref))
+    try:
+        # Never construct a private link from the public request's Host header.
+        html = current_app.jinja_env.get_template("fees/new_claim.html").render(
+            claim=row, link=f"{PLATFORM_URL}{BASE}/fiche/{ref}", amount=amount, km=km, frday=frday)
+        ok, _ = current_app.extensions["fees_services"][1](
+            ALERT_RECIPIENT, f"A3P · Nouvelle demande de remboursement à traiter · {ref}", html)
+    except Exception as error:
+        current_app.logger.error("A3P alert delivery failed (%s)", type(error).__name__)
+        ok = False
+    with database(True) as db:
+        if ok:
+            db.execute("UPDATE claim_alerts SET sent=? WHERE claim=? AND attempts=?", (now(), ref, attempt))
+        else:
+            delays = (60, 300, 1800, 7200, 21600)
+            retry = int(time.time()) + delays[min(attempt-1, len(delays)-1)]
+            db.execute("UPDATE claim_alerts SET due=? WHERE claim=? AND attempts=?", (retry, ref, attempt))
+            current_app.logger.warning("A3P alert retry scheduled for %s after attempt %s", ref, attempt)
+    return True
+
+
+def start_alerts(app):
+    """Drain saved alerts after each Gunicorn start and wake immediately on a new deposit."""
+    if "fees_alert_wake" in app.extensions:
+        return
+    wake = threading.Event()
+
+    def run():
+        app.logger.info("A3P fee notifications started")
+        while True:
+            wake.clear()
+            try:
+                with app.app_context():
+                    while deliver_alert():
+                        pass
+            except Exception:
+                app.logger.exception("A3P alert queue unavailable")
+            wake.wait(60)
+
+    worker = threading.Thread(target=run, daemon=True, name="a3p-fee-alerts")
+    worker.start()
+    app.extensions["fees_alert_wake"] = wake
 
 
 @bp.before_request
@@ -244,7 +309,7 @@ def portal_token(db):
 
 def public_url(db):
     path = url_for("a3p_fees.deposit", token=portal_token(db))
-    return ("https://plateformegestion.onrender.com" if not current_app.testing else request.host_url.rstrip("/")) + path
+    return (PLATFORM_URL if not current_app.testing else request.host_url.rstrip("/")) + path
 
 
 def periods(db):
@@ -527,6 +592,17 @@ def deposit(token):
                        [dict(t, claim=claim["id"]) for t in trips])
         db.executemany("INSERT INTO files(claim,position,kind,mime,payload) VALUES(?,?,?,?,?)",
                        [(claim["id"], *proof) for proof in files])
+        db.execute("INSERT INTO claim_alerts(claim) VALUES(?)", (claim["id"],))
+    # The alert is durable before signalling the worker. A mail outage must not
+    # make a trainee resubmit a claim which has already been saved.
+    wake = current_app.extensions.get("fees_alert_wake")
+    if wake is not None:
+        wake.set()
+    else:
+        try:
+            deliver_alert(claim["id"])  # Standalone Flask without Gunicorn.
+        except Exception:
+            current_app.logger.exception("A3P alert remains queued")
     # The PDF travels only in this POST response. The link never serves a saved claim.
     result = pdf_response(receipt, "Frais-A3P-" + claim["id"] + ".pdf")
     result.headers["X-Reference"] = claim["id"]
@@ -560,8 +636,9 @@ def detail(ref):
         files = db.execute("SELECT id,position,kind,mime FROM files WHERE claim=? AND kind IN ('receipt','rib') ORDER BY id",
                            (ref,)).fetchall()
         events = db.execute("SELECT rowid,* FROM events WHERE claim=? ORDER BY rowid", (ref,)).fetchall()
+        alert = db.execute("SELECT sent,attempts FROM claim_alerts WHERE claim=?", (ref,)).fetchone()
     return render_template("fees/detail.html", claim=claim, space=space, trips=trips, files=files, events=events,
-                           last_trip=max(t["day"] for t in trips))
+                           last_trip=max(t["day"] for t in trips), alert=alert)
 
 
 @bp.get(BASE + "/fiche/<ref>/justificatif/<int:file_id>")

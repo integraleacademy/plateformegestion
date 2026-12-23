@@ -9,7 +9,7 @@
   {% elif not view.current and r.status in ('À revérifier', 'Contrôle en cours') %}
     <span class="cn-badge cn-new">{{ 'Présente au dernier contrôle' if r.remote else 'Présence à confirmer' }}</span>
   {% else %}
-    <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
+    <span class="cn-badge cn-{{ 'bad' if r.registration == 'closed' and not r.excluded else r.tone }}">{{ r.status }}</span>
   {% endif %}
   {% if r.registration and not r.excluded and r.status in ('Écart de dates', 'Présente · archivée', 'Présente · brouillon') %}
     <small>{{ registrations[r.registration] }}</small>
@@ -317,6 +317,8 @@
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
   {% elif missing %}
     {% set tone, label = 'bad', 'INTROUVABLE' if missing|length == active|length else 'À VÉRIFIER' %}
+  {% elif closed and closed|length == active|length %}
+    {% set tone, label = 'bad', '· INSCRIPTIONS FERMÉES' %}
   {% elif issues and issues|selectattr('previously_seen','defined')|list|length == issues|length %}
     {% set tone, label = 'new', 'RELEVÉ PARTIEL' %}
   {% elif issues %}

@@ -318,6 +318,25 @@ def test_direct_controls_only_in_table_and_one_link_per_session(site):
     assert not issued
 
 
+def test_closed_registration_visible_on_session_card_only_when_all_followed_paths_closed(site):
+    client, data, records, issued = site
+    def card():
+        html = client.get("/sessions/edof").json["html"]
+        return html.split('<template data-ed-source="demo">')[1].split('</template>')[0]
+
+    assert '>EDOF À VÉRIFIER</a>' in card()
+    data["rows"][0].update(state="validee",registration="closed")
+    assert '>EDOF · INSCRIPTIONS FERMÉES</a>' in card()
+    records[0].update(catalogue_standard_start="",date_debut="2099-01-05")
+    badge = card()
+    assert 'href="#edof-demo.base"' in badge and 'cn-badge cn-bad' in badge
+    html = client.get("/sessions/edof").json["html"]
+    assert 'cn-badge cn-bad">Présente · inscriptions fermées' in html
+    assert 'EDOF · INSCRIPTIONS FERMÉES' in html and 'INTROUVABLE' not in html
+    data["checked"] -= 86401
+    assert '>EDOF À VÉRIFIER</a>' in card() and not issued
+
+
 def test_edof_badge_requires_all_pathways_to_be_confirmed(site):
     client, data, _, issued = site
 

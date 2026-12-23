@@ -54,7 +54,8 @@
       for (const row of rows) {
         const matches = statusFilter === 'issues'
           ? !['ok','excluded'].includes(row.dataset.edTone)
-          : !statusFilter || row.dataset.edRegistration === statusFilter;
+          : !statusFilter || row.dataset.edRegistration === statusFilter ||
+              (row.dataset.edFlags || '').split(' ').includes(statusFilter);
         row.hidden = !matches || (!!family && row.dataset.edFamily !== family);
         if (!row.hidden) total++;
       }

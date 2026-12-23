@@ -125,13 +125,22 @@ def site(monkeypatch,tmp_path):
     issued = []
     monkeypatch.setattr(host,"DATA_DIR",str(tmp_path))
     monkeypatch.setattr(host,"load_sessions",lambda:{"sessions":deepcopy(records)})
+    monkeypatch.setattr(edof.session_catalogue, "registered_counts", lambda *args: {})
     monkeypatch.setattr(host,"ADMIN_USER","owner")
     monkeypatch.setenv("SESSION_CATALOG_TOKEN","test-bridge")
     monkeypatch.setitem(host.app.config,"SECRET_KEY","offline-fixture")
     client=host.app.test_client()
     def exchange(ticket=None):
         if not ticket:
-            return deepcopy(data)
+            value = deepcopy(data)
+            # Existing EDOF-only scenarios assume all their public dates match.
+            # An explicit cpf payload, including an empty one, overrides this.
+            value.setdefault("cpf", dict(version=data["version"], checked=data["checked"],
+                actions=[dict(offer=o, action=a, result="complete", dates=[
+                    [r["start"], r["end"]] for r in data["rows"]
+                    if (r["offer"], r["action"]) == (o, a)])
+                    for o,a in {(r["offer"],r["action"]) for r in data["rows"]}]))
+            return value
         issued.append(ticket)
         return {"message":"En attente"}
     monkeypatch.setattr(edof,"exchange",exchange)
@@ -1333,3 +1342,89 @@ def test_reinstated_after_morning_read_rechecks_first_then_creates_once(site,mon
     assert not issued
     html=client.get("/sessions/edof").json["html"]
     assert '<strong>2</strong> conformes' in html and "Dates confirmées depuis la relecture" in html
+
+
+def _public(data, *actions):
+    data["cpf"] = dict(checked=data["checked"], version=data["version"], actions=list(actions))
+
+
+@pytest.mark.parametrize("reply,flag,caption", [
+    ({"result":"unknown"}, "unknown", "Visibilité CPF à vérifier"),
+    ({"result":"unavailable"}, "absent", "Fiche CPF indisponible"),
+    ({"result":"empty"}, "absent", "Aucune date sur le CPF"),
+    ({"result":"complete","dates":[["2099-01-05","2099-01-14"]]}, "absent", "Date absente de la fiche CPF"),
+    ({"result":"partial","dates":[]}, "unknown", "Visibilité CPF à vérifier"),
+    ({"result":"complete","dates":[], "disabled":[["2099-01-05","2099-01-15"]]}, "absent", "Date désactivée sur le CPF"),
+])
+def test_an_open_record_does_not_prove_public_visibility(site,reply,flag,caption):
+    client,data,records,issued=site
+    records[0]["catalogue_standard_start"]=""
+    records[0]["date_debut"]="2099-01-05"
+    _public(data, dict(reply,offer="SSIAP1",action="PUGET"))
+    html=client.get("/sessions/edof").json["html"]
+    assert 'data-ed-flags="cpf-'+flag+'"' in html and caption in html
+    assert "EDOF OK" not in html and "Présente sur EDOF · inscriptions ouvertes" in html
+    assert "Créer sur EDOF" not in html and not issued
+
+
+def test_old_offer_only_never_marks_new_action_ready(site):
+    client,data,records,issued=site
+    records[0].update(date_debut="2099-03-18",date_fin="2099-04-01",date_exam="2099-04-02",catalogue_standard_start="")
+    datepair=["2099-03-18","2099-04-01"]
+    data["rows"]=[remote(offer="SSIAP1_NEXT",action="A",start=datepair[0],end=datepair[1]),
+                  remote("b",offer="SSIAP12022",action="B",start=datepair[0],end=datepair[1])]
+    with closing(edof.connect(host)) as db,db:
+        db.execute("INSERT INTO edof_links VALUES(?,?,?)",("demo.base","a"*32,time.time()))
+    _public(data,dict(offer="SSIAP1_NEXT",action="A",result="unavailable"),
+            dict(offer="SSIAP12022",action="B",result="complete",dates=[datepair]))
+    html=client.get("/sessions/edof").json["html"]
+    assert 'data-ed-flags="cpf-other cpf-visible"' in html and "ANCIENNE FICHE CPF" in html
+    assert "84089988400026_SSIAP12022/84089988400026_B?" in html
+    assert "84089988400026_SSIAP1_NEXT/84089988400026_A?" in html
+    assert "EDOF OK" not in html and not issued
+    data["rows"][1]["city"]="paris"
+    assert 'cpf-other cpf-visible' not in client.get("/sessions/edof").json["html"]
+
+
+def test_public_date_price_and_capacity_are_independent(site,monkeypatch):
+    client,data,records,issued=site
+    records[0].update(date_debut="2099-01-05",catalogue_standard_start="")
+    _public(data,dict(offer="SSIAP1",action="PUGET",result="complete",
+                      dates=[["2099-01-05","2099-01-15"]],price_cents=98000))
+    monkeypatch.setattr(edof.session_catalogue,"registered_counts",lambda:{"platform-demo":13})
+    html=client.get("/sessions/edof").json["html"]
+    assert 'data-ed-flags="cpf-visible full price"' in html and "13 / 12 inscrits · capacité par défaut" in html
+    assert "980 €" in html and "1 230 € attendus" in html and "EDOF OK" not in html
+    data["cpf"]["actions"][0]["price_cents"]=123000
+    monkeypatch.setattr(edof.session_catalogue,"registered_counts",lambda:{"platform-demo":0})
+    html=client.get("/sessions/edof").json["html"]
+    assert "EDOF OK" in html and "1 230 €" in html and not issued
+
+
+@pytest.mark.parametrize("change",[{"version":"older"},{"checked":1},{"busy":True},{}])
+def test_public_read_is_tied_to_snapshot_and_expires(site,change):
+    client,data,records,issued=site
+    records[0].update(date_debut="2099-01-05",catalogue_standard_start="")
+    _public(data,dict(offer="SSIAP1",action="PUGET",result="complete",
+                      dates=[["2099-01-05","2099-01-15"]]))
+    if change:
+        data["cpf"].update(change)
+    else:
+        data["cpf"]={}
+    reply=client.get("/sessions/edof").json
+    assert reply["busy"]==bool(change.get("busy"))
+    assert "EDOF OK" not in reply["html"] and 'data-ed-flags="cpf-unknown"' in reply["html"] and not issued
+
+
+def test_wrong_ssiap_certification_blocks_automatic_copy_but_never_creates_a_duplicate(site):
+    cp=edof.cpf_visibility
+    assert cp.period_issue("SSIAP12022","2027-02-15") and cp.period_issue("SSIAP1RS7845","2028-04-14")
+    assert not cp.period_issue("SSIAP1RS7845","2027-02-15")
+    assert not cp.link(("SSIAP12022","A?next=evil"))
+    client,data,records,issued=site
+    records[0].update(date_debut="2099-01-05",catalogue_standard_start="")
+    data["rows"][0]["offer"]="SSIAP12022"
+    model,why=edof.edof_daily.creation_model({"start":"2099-02-15"},data["rows"],"2098-01-01",[data["rows"][0]])
+    assert not model and "RS5641" in why
+    html=client.get("/sessions/edof").json["html"]
+    assert "RS5641 ne couvre pas" in html and "CERTIFICATION À VÉRIFIER" in html and not issued

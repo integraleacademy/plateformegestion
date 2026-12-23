@@ -26,6 +26,7 @@ def candidate(r, catalogue, today, policy):
     target=r["remote"]
     if target:
         if (r["status"]!="Écart de dates" or not (r["linked"] or r["previous"])
+                or daily.period_issue(target["offer"], r["start"])
                 or target["city"]!=r["city"] or target["state"] in ("archivee","brouillon")):
             return
         kind="update"

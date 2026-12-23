@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, jsonify, render_template, request, session
 import requests
 
-from services import session_catalogue, edof_daily, edof_recovery, sync_timing
+from services import session_catalogue, edof_daily, edof_recovery, sync_timing, cpf_visibility
 
 PARIS = ZoneInfo("Europe/Paris")
 BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
@@ -468,10 +468,10 @@ def register(app, services):
             if request.method == "POST":
                 response = jsonify(submit(request.form))
             else:
-                _, view, records = current_view(services)
+                data, view, records = current_view(services)
                 # Filter only the presentation, after matching against the full
                 # catalogue. Never narrow daily processing to the selected course.
-                now = datetime.now(PARIS)
+                now = datetime.fromtimestamp(time.time(), PARIS)
                 today = now.date()
                 periods = {
                     record["id"]: services.session_dashboard_status(record,
@@ -491,8 +491,9 @@ def register(app, services):
                     groups[key].append(row)
                 families = sorted({row["family"] for row in rows}, key=lambda name: (name != "APS", name))
                 upcoming = groups["a-venir"]
-                all_ok = bool(upcoming) and all(r["tone"] == "ok" for r in upcoming)
-                response = jsonify(busy=view["busy"],html=render_template("session_edof.html",view=view, rows=rows,
+                cpf_visibility.annotate(rows, view, data, records, now)
+                all_ok = bool(upcoming) and all(r["display_tone"] == "ok" for r in upcoming)
+                response = jsonify(busy=view["busy"] or view["cpf_busy"],html=render_template("session_edof.html",view=view, rows=rows,
                     groups=groups, upcoming=upcoming, families=families, all_ok=all_ok,
                     change=last_catalogue_change(view),
                     next_sync=sync_timing.edof_window(now, view["daily_check"]),

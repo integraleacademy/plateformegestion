@@ -9,7 +9,7 @@
   {% elif not view.current and r.status in ('À revérifier', 'Contrôle en cours') %}
     <span class="cn-badge cn-new">{{ 'Présente au dernier contrôle' if r.remote else 'Présence à confirmer' }}</span>
   {% else %}
-    <span class="cn-badge cn-{{ 'bad' if r.registration == 'closed' and not r.excluded else r.tone }}">{{ r.status }}</span>
+    <span class="cn-badge cn-{{ 'bad' if r.registration == 'closed' and not r.excluded else ('muted' if r.tone == 'ok' and r.display_tone != 'ok' else r.tone) }}">{{ r.status }}</span>
   {% endif %}
   {% if r.registration and not r.excluded and r.status in ('Écart de dates', 'Présente · archivée', 'Présente · brouillon') %}
     <small>{{ registrations[r.registration] }}</small>
@@ -25,6 +25,18 @@
   {% endif %}
   {% if r.creation_note %}<small>Création automatique suspendue. {{ r.creation_note }}</small>{% endif %}
   {% if r.creation_hold and not r.excluded and not r.pending %}<small>{{ r.creation_hold }} · Aucun nouvel envoi automatique</small>{% endif %}
+{%- endmacro %}
+{% macro public_status(r) -%}
+  {% if r.cpf_state %}
+    <div class="ed-cpf">
+      <strong class="ed-cpf-{{ 'bad' if r.cpf_issue or r.cpf_state == 'absent' else ('ok' if r.display_tone == 'ok' else 'warn') }}">{{ r.cpf_label }}</strong>
+      {% if r.cpf_issue %}<small class="ed-cpf-bad">{{ r.cpf_issue }}</small>{% endif %}
+      {% if r.cpf_note %}<small>{{ r.cpf_note }}</small>{% endif %}
+      {% if r.cpf_link %}<a href="{{ r.cpf_link }}" target="_blank" rel="noopener noreferrer">Fiche CPF{% if r.price %} · {{ r.price }}{% endif %} ↗</a>{% endif %}
+      {% if r.cpf_other %}<a href="{{ r.cpf_other }}" target="_blank" rel="noopener noreferrer">Ancienne fiche ↗</a>{% endif %}
+      {% if r.price_issue %}<small class="ed-cpf-bad">Tarif à vérifier · 1 230 € attendus</small>{% endif %}
+    </div>
+  {% endif %}
 {%- endmacro %}
 {% macro manage(r) -%}
   <div class="ed-actions" role="group" aria-label="Actions EDOF · {{ r.label }} du {{ r.start|datefr if r.start else 'planning' }}">
@@ -56,7 +68,11 @@
 {% from 'sync_timing.html' import timing, next_run %}
 {% for family in [''] + families %}
 {% set subset = upcoming|selectattr('family', 'equalto', family)|list if family else upcoming %}
-{% set ok = subset|selectattr('tone','equalto','ok')|list|length %}
+{% set ok = subset|selectattr('display_tone','equalto','ok')|list|length %}
+{% set opened = subset|selectattr('registration','equalto','open')|list|length %}
+{% set visible = subset|selectattr('cpf_state','in',['visible','other'])|list|length %}
+{% set absent = subset|selectattr('cpf_state','equalto','absent')|list|length %}
+{% set uncertain = subset|selectattr('cpf_state','equalto','unknown')|list|length %}
 {% set present = subset|selectattr('remote')|list|length %}
 {% set closed = subset|selectattr('registration','equalto','closed')|list|length %}
 {% set unknown = subset|selectattr('registration','equalto','unknown')|list|length %}
@@ -66,8 +82,12 @@
   {% if rows %}
     <span class="cn-stat cn-all"><strong>{{ subset|length }}</strong> à venir</span>
     {% if view.current %}
-      {% if present %}<span class="cn-stat cn-all"><strong>{{ present }}</strong> présente{{ 's' if present != 1 }} sur EDOF</span>{% endif %}
-      {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }} · inscriptions ouvertes</span>{% endif %}
+      {% if present and present != opened %}<span class="cn-stat cn-all"><strong>{{ present }}</strong> présente{{ 's' if present != 1 }} sur EDOF</span>{% endif %}
+      {% if opened %}<span class="cn-stat cn-all"><strong>{{ opened }}</strong> ouverte{{ 's' if opened != 1 }} sur EDOF</span>{% endif %}
+      {% if visible or absent %}<span class="cn-stat cn-all"><strong>{{ visible }}</strong> date{{ 's' if visible != 1 }} proposée{{ 's' if visible != 1 }} sur le CPF</span>{% endif %}
+      {% if absent %}<span class="cn-stat cn-bad"><strong>{{ absent }}</strong> absente{{ 's' if absent != 1 }} du CPF</span>{% endif %}
+      {% if uncertain %}<span class="cn-stat cn-warn"><strong>{{ uncertain }}</strong> {{ 'en cours de contrôle CPF' if view.cpf_busy else 'à confirmer sur le CPF' }}</span>{% endif %}
+      {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }} · EDOF et CPF</span>{% endif %}
       {% if seen %}<span class="cn-stat cn-all"><strong>{{ seen }}</strong> présent{{ 's' if seen != 1 }} au dernier contrôle complet</span>{% endif %}
       {% if todo %}<span class="cn-stat cn-warn"><strong>{{ todo }}</strong> {{ 'à vérifier' if view.complete else ('non confirmé' if todo == 1 else 'non confirmés') }}</span>{% endif %}
       {% if closed %}<span class="cn-stat cn-bad"><strong>{{ closed }}</strong> avec inscriptions fermées</span>{% endif %}
@@ -88,7 +108,8 @@
     {% if not view.checked %}Aucun relevé disponible
     {% elif not view.complete %}Relevé partiel
     {% elif view.previous_read or not view.current %}Dernier relevé disponible
-    {% else %}Catalogue vérifié{% endif %}
+    {% else %}Catalogue EDOF vérifié{% endif %}
+    {% if view.cpf_busy %}<br>Contrôle public CPF en cours{% elif view.cpf_checked %}<br>Lecture CPF du {{ stamp(view.cpf_checked) }}{% endif %}
   {% endcall %}
   {% if view.readback and (view.busy or view.readback.scheduled) %}
     {% call timing('Prochaine vérification', 'En cours' if view.busy else ('Automatique' if view.online else 'À la reconnexion'), 'waiting', 'calendar') %}
@@ -153,7 +174,7 @@
     {% elif view.last.code and view.last.code not in ('catalogue_ready','catalogue_confirmed') %}{{ view.last.message }}
     {% elif not view.fresh %}Relance le contrôle avant de modifier une fiche.
     {% elif view.last.code == 'catalogue_confirmed' %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} · {{ view.last.message }}
-    {% elif view.complete and all_ok %}Toutes les sessions à venir contrôlées sont présentes aux dates prévues et ouvertes aux inscriptions.
+    {% elif view.complete and all_ok %}Toutes les dates suivies sont ouvertes sur EDOF et proposées sur le CPF.
     {% else %}La vérification lit le catalogue sans modifier les sessions.{% endif %}
   </span>
   <button class="cn-ref ed-reload" type="button" data-ed-reload>Actualiser</button>
@@ -172,7 +193,13 @@
       <option value="issues">Tous les écarts</option>
       <option value="closed">Inscriptions fermées</option>
       <option value="unknown">Ouverture à confirmer</option>
-      <option value="open">Inscriptions ouvertes</option>
+      <option value="open">Inscriptions ouvertes sur EDOF</option>
+      <option value="cpf-absent">Dates absentes du CPF</option>
+      <option value="cpf-other">Certification à vérifier</option>
+      <option value="cpf-unknown">Visibilité CPF à confirmer</option>
+      <option value="cpf-visible">Dates proposées sur le CPF</option>
+      <option value="full">Capacité atteinte</option>
+      <option value="price">Écarts de tarif CPF</option>
     </select>
   </label>
   <label class="ed-order">Trier par
@@ -184,15 +211,16 @@
 </div>
 {% else %}<p class="ed-empty">Aucun parcours EDOF à afficher.</p>{% endif %}
 <div class="cn-body" id="ed-detail" hidden>
-  <p class="cn-legend">Une session est conforme si les dates correspondent et si EDOF confirme l’ouverture des inscriptions. Une session active peut être fermée. Les compteurs portent sur les sessions à venir suivies, tous statuts confondus.</p>
+  <p class="cn-legend">Le contrôle compare les dates et l’ouverture sur EDOF aux choix proposés sur Mon Compte Formation. Une date proposée sur une ancienne fiche reste à vérifier. Les compteurs concernent les sessions à venir et peuvent se recouper. Une date proposée ne garantit pas de place libre.</p>
   <p class="cn-legend" data-ed-no-match role="status" hidden>Aucun parcours ne correspond aux filtres.</p>
   <table aria-label="Parcours EDOF par période">
-    <thead><tr><th>Parcours et centre</th><th>Planning</th><th>Catalogue EDOF</th><th>Actions sur EDOF</th></tr></thead>
+    <thead><tr><th>Parcours et centre</th><th>Planning et places</th><th>EDOF et Mon Compte Formation</th><th>Actions sur EDOF</th></tr></thead>
     {% for key, label in [('a-venir','À venir'),('incomplet','Planning incomplet'),('en-cours','En cours'),('hors-controle','Parcours hors contrôle')] if groups[key] %}
     <tbody data-ed-period="{{ label }}"{% if key == 'hors-controle' %} data-ed-excluded{% endif %}>
       <tr class="ed-period"><th scope="rowgroup" colspan="4">{{ label }}{% if key != 'hors-controle' %} · {{ groups[key]|length }} parcours{% endif %}</th></tr>
       {% for r in groups[key] %}
-      <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.tone }}" data-ed-registration="{{ r.registration if not r.excluded else '' }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}">
+      <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.display_tone }}" data-ed-registration="{{ r.registration if not r.excluded else '' }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}"
+          data-ed-flags="{% if r.cpf_state %}cpf-{{ r.cpf_state }}{% endif %}{% if r.cpf_state == 'other' %} cpf-visible{% elif r.cpf_issue %} cpf-other{% endif %}{% if r.full %} full{% endif %}{% if r.price_issue %} price{% endif %}">
         <th scope="row">
           <a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}
           {% if r.gestion_only %}
@@ -204,8 +232,11 @@
             {% else %}<small>Correction automatique sous réserve du contrôle EDOF</small>{% endif %}
           {% endif %}
         </th>
-        <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}</td>
-        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{% elif r.excluded %}Contrôle suspendu{% elif r.previously_seen %}Dernière présence vérifiée le {{ stamp(r.previously_seen) }}{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
+        <td><span class="cn-mobile">Planning · </span>{{ period(r.start,r.end) }}{% if r.exam %}<small>Examen le {{ r.exam|datefr }}</small>{% endif %}
+          {% if r.seats %}<small class="{{ 'ed-cpf-bad' if r.full }}">{{ r.seats }}</small>{% endif %}
+          {% if r.full %}<strong class="ed-cpf-bad">Capacité atteinte</strong>{% endif %}
+        </td>
+        <td><span class="cn-mobile">EDOF · </span>{% if r.remote %}{{ period(r.remote.start,r.remote.end) }}<small>{{ r.remote.ref }}{{ edof_info(r.remote) }}</small>{{ public_status(r) }}{% elif r.excluded %}Contrôle suspendu{% elif r.previously_seen %}Dernière présence vérifiée le {{ stamp(r.previously_seen) }}{% elif view.current %}{{ 'Aucune fiche identifiée' if view.complete else 'Présence non confirmée sur ce relevé' }}{% else %}—{% endif %}</td>
         <td>{{ manage(r) }}</td>
       </tr>
       {% endfor %}
@@ -303,7 +334,7 @@
 {% for sid, group in rows|groupby('sid') %}
   {# One link per session, prioritising the pathway that needs attention. #}
   {% set active = group|rejectattr('excluded')|list %}
-  {% set issues = active|rejectattr('tone','equalto','ok')|list %}
+  {% set issues = active|rejectattr('display_tone','equalto','ok')|list %}
   {% set missing = issues|selectattr('tone','equalto','bad')|list %}
   {% set closed = issues|selectattr('registration','equalto','closed')|list %}
   {% set target = (missing or closed or issues or active or group)|first %}
@@ -321,6 +352,16 @@
     {% set tone, label = 'bad', '· INSCRIPTIONS FERMÉES' %}
   {% elif issues and issues|selectattr('previously_seen','defined')|list|length == issues|length %}
     {% set tone, label = 'new', 'RELEVÉ PARTIEL' %}
+  {% elif issues and target.cpf_issue %}
+    {% set tone, label = 'bad', '· CERTIFICATION À VÉRIFIER' %}
+  {% elif issues and target.cpf_state == 'absent' %}
+    {% set tone, label = 'bad', '· ABSENTE DU CPF' %}
+  {% elif issues and target.cpf_state == 'other' %}
+    {% set tone, label = 'warn', '· ANCIENNE FICHE CPF' %}
+  {% elif issues and target.full %}
+    {% set tone, label = 'warn', '· CAPACITÉ ATTEINTE' %}
+  {% elif issues and target.cpf_state == 'unknown' %}
+    {% set tone, label = 'warn', '· CPF À VÉRIFIER' %}
   {% elif issues %}
     {% set tone, label = 'warn', 'À VÉRIFIER' %}
   {% else %}
@@ -328,7 +369,7 @@
   {% endif %}
   <template data-ed-source="{{ sid }}">
     <a class="cn-badge cn-{{ tone }}" href="#edof-{{ target.slot }}" data-ed-show
-       title="{% for r in group %}{{ r.label }} · {% if r.previously_seen %}Présente le {{ stamp(r.previously_seen) }}{% else %}{{ r.status }}{% endif %}{% if not loop.last %} — {% endif %}{% endfor %}{% if view.checked %} · Contrôle du {{ stamp(view.checked) }}{% endif %}">EDOF {{ label }}</a>
+       title="{% for r in group %}{{ r.label }} · {% if r.previously_seen %}Présente le {{ stamp(r.previously_seen) }}{% else %}{{ r.status }}{% endif %}{% if r.cpf_label %} · {{ r.cpf_label }}{% endif %}{% if r.cpf_issue %} · {{ r.cpf_issue }}{% endif %}{% if r.full %} · {{ r.seats }}{% endif %}{% if not loop.last %} — {% endif %}{% endfor %}{% if view.checked %} · Contrôle du {{ stamp(view.checked) }}{% endif %}">EDOF {{ label }}</a>
   </template>
 {% endfor %}
 
@@ -365,7 +406,10 @@
         <div><small>EDOF</small><strong>{{ period(remote.start,remote.end) if remote else '—' }}</strong>{{ badge(r) }}</div>
       </div>
       {% if remote %}
-        <div class="ed-id"><strong>Session {{ remote.ref }}</strong><small>Offre {{ remote.offer }} · Action {{ remote.action }} · {{ cities.get(remote.city,'Centre non précisé') }}{{ edof_info(remote) }}</small></div>
+        <div class="ed-id"><strong>Session {{ remote.ref }}</strong><small>Offre {{ remote.offer }} · Action {{ remote.action }} · {{ cities.get(remote.city,'Centre non précisé') }}{{ edof_info(remote) }}</small>
+          {{ public_status(r) }}
+          {% if r.full %}<strong class="ed-cpf-bad">Capacité atteinte · {{ r.seats }}</strong>{% endif %}
+        </div>
       {% endif %}
       <p class="ed-note">{% if r.previously_seen %}Présence vérifiée le {{ stamp(r.previously_seen) }}. EDOF n’a pas renvoyé cette formation lors du dernier contrôle.{% elif view.checked %}Dernier contrôle le {{ stamp(view.checked) }}.{% else %}Premier contrôle en attente.{% endif %}</p>
       {% if r.operations %}

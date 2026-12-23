@@ -11,6 +11,8 @@ import threading
 import time
 from zoneinfo import ZoneInfo
 
+from .cpf_visibility import period_issue
+
 PARIS = ZoneInfo("Europe/Paris")
 MODES = {"check":"Vérifier uniquement", "dates":"Vérifier et corriger les dates",
          "sync":"Vérifier, corriger les dates et créer les sessions manquantes"}
@@ -127,6 +129,9 @@ def creation_model(local, catalogue, today, templates):
     if len(upcoming) != 1:
         return None, ambiguous
     target = upcoming[0]
+    mismatch = period_issue(target["offer"], local["start"])
+    if mismatch:
+        return None, mismatch
     proposed = reference(local).casefold()
     for row in catalogue:
         if row["ref"].casefold() == proposed:
@@ -193,6 +198,7 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
             continue
         if (remote and r["status"]=="Écart de dates" and
                 remote["city"]==r["city"] and remote["start"]>today and
+                not period_issue(remote["offer"], r["start"]) and
                 remote["state"] not in ("archivee","brouillon") and (r["linked"] or r["previous"])):
             r["planned"]="update"
         if policy == "sync" and r["models"]:

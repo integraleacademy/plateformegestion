@@ -29,7 +29,8 @@ CITIES = {"puget":"Puget-sur-Argens", "paris":"Paris", "arpajon":"Arpajon-sur-C�
 OPERATIONS = {"create":"Créer sur EDOF","update":"Modifier les dates", "open":"Ouvrir les inscriptions",
               "close":"Fermer les inscriptions", "delete":"Supprimer sur EDOF"}
 STATES = {"active":"Active", "validee":"Validée", "brouillon":"Brouillon", "archivee":"Archivée"}
-REGISTRATIONS = {"open":"Inscriptions ouvertes", "closed":"Inscriptions fermées"}
+REGISTRATIONS = {"open":"Inscriptions ouvertes", "closed":"Inscriptions fermées",
+                 "unknown":"Ouverture à confirmer"}
 
 
 class Unavailable(Exception):
@@ -168,6 +169,18 @@ def compare(planning, data, links, now):
         options = [r for r in candidates if assigned.get(r["key"],slot) == slot]
         options.sort(key=lambda r: (not matches_dates(r,local["start"],local["end"],local["exam"]),
                                     r["start"],r["ref"]))
+        # A session can remain active after registration closes. Presence and
+        # dates are independent of whether someone can currently register.
+        registration = ""
+        dates_confirmed = False
+        if remote and current:
+            registration = remote.get("registration")
+            if registration not in ("open", "closed"):
+                registration = "unknown"
+            if remote["state"] in ("archivee", "brouillon", "validee") and registration == "open":
+                registration = "unknown"
+            dates_confirmed = (remote["state"] not in ("archivee", "brouillon")
+                               and matches_dates(remote, local["start"], local["end"], local["exam"]))
         tone, label = "warn", "À vérifier"
         if not (local["start"] and local["end"] and local["city"]):
             label = "Planning à compléter"
@@ -184,10 +197,12 @@ def compare(planning, data, links, now):
                 label = "Écart de dates"
             elif remote["state"] in ("archivee","brouillon"):
                 label = "Présente · " + STATES[remote["state"]].lower()
-            elif remote["registration"] == "closed":
+            elif registration == "closed":
                 label = "Présente · inscriptions fermées"
+            elif registration != "open":
+                label = "Présente · ouverture à confirmer"
             else:
-                tone, label = "ok", "Présente sur EDOF"
+                tone, label = "ok", "Présente sur EDOF · inscriptions ouvertes"
         elif selected:
             label = "Centre à confirmer"
         elif any(r["start"] == local["start"] or r["end"] == local["end"] for r in options):
@@ -198,12 +213,13 @@ def compare(planning, data, links, now):
         if remote and fresh and data["online"] and not busy:
             if remote["state"] != "archivee":
                 operations.append("update")
-                if remote["registration"] != "open" and remote["state"] in ("active","validee"):
+                if remote.get("registration") != "open" and remote["state"] in ("active","validee"):
                     operations.append("open")
-                if remote["registration"] != "closed" and remote["state"] == "active":
+                if remote.get("registration") != "closed" and remote["state"] == "active":
                     operations.append("close")
             operations.append("delete")
         output[slot] = dict(**local, tone=tone, status=label, remote=remote, linked=linked,
+                            registration=registration, dates_confirmed=dates_confirmed,
                             options=options if not remote and not linked and current and not busy else [],
                             revision=revision(local,data["version"]), operations=operations)
     undated = [row for row in data["rows"] if not (row["start"] and row["end"])]
@@ -214,7 +230,7 @@ def compare(planning, data, links, now):
 
 def dates_seen(view, event):
     return bool(view["checked"] > event["at"] and event.get("ref")
-                and any(r["sid"] == event.get("sid") and r["remote"] and r["tone"] == "ok"
+                and any(r["sid"] == event.get("sid") and r["dates_confirmed"] and not r["excluded"]
                         and all(r["remote"][key] == event.get(key) for key in ("ref", "start", "end"))
                         for r in view["items_by_slot"].values()))
 

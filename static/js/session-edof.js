@@ -9,7 +9,7 @@
   const linkedRow = () => location.hash.startsWith('#edof-');
   let timer, loading = false, sending = false, expanded = location.hash === '#edof' || linkedRow(), history = false;
   let scrollToRow = linkedRow();
-  let family = '', order = 'date';
+  let family = '', order = 'date', statusFilter = '';
   const templates = new Map();
 
   // A service restart may interrupt a read. Retry only the local status GET,
@@ -41,6 +41,9 @@
     }
     const sort = body.querySelector('[data-ed-sort]');
     if (sort) sort.value = order;
+    const filter = body.querySelector('[data-ed-status]');
+    if (filter) filter.value = statusFilter;
+    let visible = 0;
     for (const group of body.querySelectorAll('tbody[data-ed-period]')) {
       const rows = Array.from(group.querySelectorAll('[data-ed-family]'));
       rows.sort((a, b) => {
@@ -49,15 +52,21 @@
       });
       let total = 0;
       for (const row of rows) {
-        row.hidden = !!family && row.dataset.edFamily !== family;
+        const matches = statusFilter === 'issues'
+          ? !['ok','excluded'].includes(row.dataset.edTone)
+          : !statusFilter || row.dataset.edRegistration === statusFilter;
+        row.hidden = !matches || (!!family && row.dataset.edFamily !== family);
         if (!row.hidden) total++;
       }
       group.append(...rows);
+      visible += total;
       group.hidden = !total;
       if (!group.hasAttribute('data-ed-excluded')) {
         group.querySelector('.ed-period th').textContent = group.dataset.edPeriod + ' · ' + total + ' parcours';
       }
     }
+    const empty = body.querySelector('[data-ed-no-match]');
+    if (empty) empty.hidden = visible > 0;
   }
 
   function showDetails() {
@@ -68,6 +77,7 @@
     const row = linkedRow() && document.getElementById(location.hash.slice(1));
     if (scrollToRow && row && detail.contains(row) && row.hidden) {
       family = '';
+      statusFilter = '';
       applySelection();
     }
     const toggle = head.querySelector('[data-ed-toggle]');
@@ -112,6 +122,8 @@
       Array.from(body.querySelectorAll('[data-ed-course]')).find(b => b.dataset.edCourse === active.dataset.edCourse)?.focus({preventScroll:true});
     } else if (active.hasAttribute('data-ed-sort')) {
       body.querySelector('[data-ed-sort]')?.focus({preventScroll:true});
+    } else if (active.hasAttribute('data-ed-status')) {
+      body.querySelector('[data-ed-status]')?.focus({preventScroll:true});
     }
     scheduleRead(result.busy ? 6000 : 60000);
   }
@@ -197,8 +209,9 @@
   }
 
   body.addEventListener('change', event => {
-    if (!event.target.matches('[data-ed-sort]')) return;
-    order = event.target.value;
+    if (event.target.matches('[data-ed-sort]')) order = event.target.value;
+    else if (event.target.matches('[data-ed-status]')) statusFilter = event.target.value;
+    else return;
     expanded = true;
     applySelection();
     showDetails();

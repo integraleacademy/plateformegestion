@@ -210,7 +210,7 @@ def decorate(view, data, excluded, policy, now, *, holds=None, internal="local_r
         auto.get("code")!="catalogue_confirmed" and any(
           r["sid"]==auto.get("sid") and r["remote"] and r["remote"]["ref"]==auto.get("ref") and
           r["remote"]["start"]==auto.get("start") and r["remote"]["end"]==auto.get("end") and
-          r["tone"]=="ok" for r in locals_))
+          r["dates_confirmed"] and not r["excluded"] for r in locals_))
 
 
 def plan_details(row, op):

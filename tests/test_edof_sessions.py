@@ -39,6 +39,42 @@ def test_separate_pathways_and_exam_end():
     assert "delete" in items["demo.sst"]["operations"]
 
 
+@pytest.mark.parametrize("value", ["unknown", "", None, "active", "false", False])
+def test_missing_registration_is_never_an_open_session(site, value):
+    client, data, _, issued = site
+    data["rows"][0]["registration"] = value
+    if value is None:
+        del data["rows"][0]["registration"]
+    row = result(data)["demo.base"]
+    assert row["remote"] and row["dates_confirmed"] and row["tone"] == "warn"
+    assert row["registration"] == "unknown" and "ouverture à confirmer" in row["status"]
+    html = client.get("/sessions/edof").json["html"]
+    head = html.split("</template>",1)[0]
+    assert "<strong>2</strong> présentes sur EDOF" in head
+    assert "<strong>1</strong> avec ouverture à confirmer" in head
+    assert "<strong>1</strong> avec inscriptions fermées" in head
+    assert "conforme" not in head and "EDOF OK" not in html and not issued
+
+
+@pytest.mark.parametrize("state", ["validee", "brouillon", "archivee"])
+def test_open_flag_cannot_override_an_incompatible_state(state):
+    row = result(snapshot(remote(state=state)))["demo.base"]
+    assert row["tone"] != "ok" and row["registration"] != "open"
+
+
+def test_confirmation_of_dates_does_not_depend_on_registration(site):
+    client, data, _, issued = site
+    data["rows"][0]["registration"] = "closed"
+    event = dict(operation="create", code="catalogue_uncertain", automatic=True, at=data["checked"]-60,
+                 ref="S27A", sid="demo", start="2099-01-05", end="2099-01-15")
+    data["history"].append(event)
+    _, view, _ = edof.current_view(host)
+    assert edof.dates_seen(view, event) and view["auto_dates_seen"]
+    row = view["items_by_slot"]["demo.base"]
+    assert row["tone"] == "warn" and not row["automatic"] and not row["models"]
+    assert "open" in row["operations"] and not issued
+
+
 @pytest.mark.parametrize("changes", [dict(city="paris"),dict(course="SSIAP 2"),dict(course="SSIAP 3"),
                                    dict(course="Recyclage SSIAP 1"),dict(course="Remise à niveau SSIAP 1")])
 def test_no_cross_assignment(changes):

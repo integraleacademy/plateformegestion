@@ -11,6 +11,9 @@
   {% else %}
     <span class="cn-badge cn-{{ r.tone }}">{{ r.status }}</span>
   {% endif %}
+  {% if r.registration and not r.excluded and r.status in ('Écart de dates', 'Présente · archivée', 'Présente · brouillon') %}
+    <small>{{ registrations[r.registration] }}</small>
+  {% endif %}
   {% if r.pending %}<small>Traitement en cours sur EDOF</small>{% endif %}
   {% if r.retry and not r.pending %}
     <small>{{ r.retry.message }}</small>
@@ -48,22 +51,27 @@
 {%- endmacro %}
 {% macro edof_info(r) -%}
   {%- if r.state in states %} · {{ states[r.state] }}{% endif -%}
-  {%- if r.registration in registrations %} · {{ registrations[r.registration] }}{% endif -%}
 {%- endmacro %}
 
 {% from 'sync_timing.html' import timing, next_run %}
 {% for family in [''] + families %}
 {% set subset = upcoming|selectattr('family', 'equalto', family)|list if family else upcoming %}
 {% set ok = subset|selectattr('tone','equalto','ok')|list|length %}
+{% set present = subset|selectattr('remote')|list|length %}
+{% set closed = subset|selectattr('registration','equalto','closed')|list|length %}
+{% set unknown = subset|selectattr('registration','equalto','unknown')|list|length %}
 {% set seen = subset|selectattr('previously_seen','defined')|list|length %}
 {% set todo = subset|length-ok-seen %}
 <template data-ed-head="{{ family }}">
   {% if rows %}
     <span class="cn-stat cn-all"><strong>{{ subset|length }}</strong> à venir</span>
     {% if view.current %}
-      {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }}</span>{% endif %}
+      {% if present %}<span class="cn-stat cn-all"><strong>{{ present }}</strong> présente{{ 's' if present != 1 }} sur EDOF</span>{% endif %}
+      {% if ok %}<span class="cn-stat cn-ok"><strong>{{ ok }}</strong> conforme{{ 's' if ok != 1 }} · inscriptions ouvertes</span>{% endif %}
       {% if seen %}<span class="cn-stat cn-all"><strong>{{ seen }}</strong> présent{{ 's' if seen != 1 }} au dernier contrôle complet</span>{% endif %}
       {% if todo %}<span class="cn-stat cn-warn"><strong>{{ todo }}</strong> {{ 'à vérifier' if view.complete else ('non confirmé' if todo == 1 else 'non confirmés') }}</span>{% endif %}
+      {% if closed %}<span class="cn-stat cn-bad"><strong>{{ closed }}</strong> avec inscriptions fermées</span>{% endif %}
+      {% if unknown %}<span class="cn-stat cn-warn"><strong>{{ unknown }}</strong> avec ouverture à confirmer</span>{% endif %}
     {% elif subset %}
       <span class="cn-stat cn-warn">{{ 'Contrôle en cours' if view.busy else ('Catalogue à relire' if view.checked else 'En attente du premier contrôle') }}</span>
     {% endif %}
@@ -145,7 +153,7 @@
     {% elif view.last.code and view.last.code not in ('catalogue_ready','catalogue_confirmed') %}{{ view.last.message }}
     {% elif not view.fresh %}Relance le contrôle avant de modifier une fiche.
     {% elif view.last.code == 'catalogue_confirmed' %}{{ actions.get(view.last.operation,'Vérification') }} · {{ view.last.ref }} · {{ view.last.message }}
-    {% elif view.complete and all_ok %}Tous les parcours contrôlés sont conformes.
+    {% elif view.complete and all_ok %}Toutes les sessions à venir contrôlées sont présentes aux dates prévues et ouvertes aux inscriptions.
     {% else %}La vérification lit le catalogue sans modifier les sessions.{% endif %}
   </span>
   <button class="cn-ref ed-reload" type="button" data-ed-reload>Actualiser</button>
@@ -158,6 +166,15 @@
       <button type="button" class="ed-family" data-ed-course="{{ family }}" aria-controls="ed-detail" aria-pressed="{{ 'false' if family else 'true' }}">{{ family or 'Toutes les formations' }}</button>
     {% endfor %}
   </div>
+  <label class="ed-order">Afficher
+    <select data-ed-status aria-controls="ed-detail">
+      <option value="">Tous les parcours</option>
+      <option value="issues">Tous les écarts</option>
+      <option value="closed">Inscriptions fermées</option>
+      <option value="unknown">Ouverture à confirmer</option>
+      <option value="open">Inscriptions ouvertes</option>
+    </select>
+  </label>
   <label class="ed-order">Trier par
     <select data-ed-sort aria-controls="ed-detail">
       <option value="date">Date de début</option>
@@ -167,14 +184,15 @@
 </div>
 {% else %}<p class="ed-empty">Aucun parcours EDOF à afficher.</p>{% endif %}
 <div class="cn-body" id="ed-detail" hidden>
-  <p class="cn-legend">Le filtre change uniquement l’affichage. Seuls les parcours suivis sont comptés. Les parcours hors contrôle restent accessibles en bas du tableau.</p>
+  <p class="cn-legend">Une session est conforme si les dates correspondent et si EDOF confirme l’ouverture des inscriptions. Une session active peut être fermée. Les compteurs portent sur les sessions à venir suivies, tous statuts confondus.</p>
+  <p class="cn-legend" data-ed-no-match role="status" hidden>Aucun parcours ne correspond aux filtres.</p>
   <table aria-label="Parcours EDOF par période">
     <thead><tr><th>Parcours et centre</th><th>Planning</th><th>Catalogue EDOF</th><th>Actions sur EDOF</th></tr></thead>
     {% for key, label in [('a-venir','À venir'),('incomplet','Planning incomplet'),('en-cours','En cours'),('hors-controle','Parcours hors contrôle')] if groups[key] %}
     <tbody data-ed-period="{{ label }}"{% if key == 'hors-controle' %} data-ed-excluded{% endif %}>
       <tr class="ed-period"><th scope="rowgroup" colspan="4">{{ label }}{% if key != 'hors-controle' %} · {{ groups[key]|length }} parcours{% endif %}</th></tr>
       {% for r in groups[key] %}
-      <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.tone }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}">
+      <tr id="edof-{{ r.slot }}" data-ed-tone="{{ r.tone }}" data-ed-registration="{{ r.registration if not r.excluded else '' }}" data-ed-family="{{ r.family }}" data-ed-index="{{ loop.index0 }}">
         <th scope="row">
           <a class="cn-ref" href="{{ url_for('session_detail',sid=r.sid) }}">{{ r.label }} · {{ cities.get(r.city,'Centre à préciser') }}</a>{{ badge(r) }}
           {% if r.gestion_only %}
@@ -287,7 +305,8 @@
   {% set active = group|rejectattr('excluded')|list %}
   {% set issues = active|rejectattr('tone','equalto','ok')|list %}
   {% set missing = issues|selectattr('tone','equalto','bad')|list %}
-  {% set target = (missing or issues or active or group)|first %}
+  {% set closed = issues|selectattr('registration','equalto','closed')|list %}
+  {% set target = (missing or closed or issues or active or group)|first %}
   {% if not active %}
     {% set tone, label = 'muted', 'EXCLU' %}
   {% elif view.busy %}

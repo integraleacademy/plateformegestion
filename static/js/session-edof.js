@@ -131,13 +131,48 @@
 
   async function fetchResult(options) {
     const response = await fetch(panel.dataset.url, {credentials:'same-origin',cache:'no-store',...options});
-    if (response.redirected) throw new Error('Connexion expirée. Recharge la page pour te reconnecter.');
+    if (response.redirected || response.status === 401 || response.status === 403) {
+      const error = new Error('Connexion expirée. Recharge la page pour te reconnecter.');
+      error.accessLost = true;
+      throw error;
+    }
     if (!response.headers.get('Content-Type')?.includes('application/json')) {
       throw new Error('Suivi EDOF indisponible. Recharge la page pour réessayer.');
     }
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || 'Contrôle EDOF indisponible.');
     return result;
+  }
+
+  function preserveLastRead() {
+    const banner = body.querySelector('[data-ed-last]');
+    if (!banner) return false;
+    banner.hidden = false;
+    banner.querySelector('[data-ed-reason]').textContent =
+      'Connexion à la plateforme interrompue. Nouvelle tentative automatique dans 30 secondes.';
+    // Keep filters, history and navigation, but discard all action dialogs.
+    templates.clear();
+    if (dialog.open) dialog.close();
+    for (const control of body.querySelectorAll('[data-ed-check], [data-ed-manage]')) {
+      control.disabled = true;
+    }
+    const connection = body.querySelector('.ed-connection');
+    if (connection) {
+      connection.classList.remove('is-live');
+      connection.textContent = 'Connexion en attente';
+    }
+    const note = body.querySelector('.cn-manual [role=status]');
+    if (note) note.textContent = 'Les modifications sont suspendues jusqu’au prochain contrôle.';
+    for (const badge of document.querySelectorAll('[data-ed-card] [data-ed-show]')) {
+      if (!badge.hasAttribute('data-ed-disconnected')) {
+        badge.setAttribute('data-ed-disconnected', '');
+        badge.classList.replace('cn-ok', 'cn-warn');
+        if (!badge.textContent.includes(banner.dataset.edLast.slice(0, 10))) {
+          badge.textContent += ' · ' + banner.dataset.edLast.slice(0, 10);
+        }
+      }
+    }
+    return true;
   }
 
   async function refresh() {
@@ -148,6 +183,12 @@
       display(await fetchResult());
       feedback.hidden = true;
     } catch (error) {
+      if (!error.accessLost && preserveLastRead()) {
+        feedback.hidden = true;
+        scheduleRead(30000);
+        return;
+      }
+      if (dialog.open) dialog.close();
       notice(error.message);
       templates.clear();
       body.replaceChildren();

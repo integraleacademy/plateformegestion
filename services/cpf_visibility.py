@@ -34,7 +34,7 @@ def action_pair(row):
     return row.get("offer"), row.get("action")
 
 
-def evidence(data, now):
+def evidence(data, now, *, historical=False):
     report = data.get("cpf")
     if not isinstance(report, dict):
         return {}, None, False
@@ -42,7 +42,8 @@ def evidence(data, now):
         return {}, None, True
     stamp = report.get("checked")
     if (not data.get("version") or report.get("version") != data["version"]
-            or type(stamp) not in (float, int) or not -60 <= now - stamp < 86400
+            or type(stamp) not in (float, int) or stamp > now + 60
+            or (stamp < (data.get("checked") or 0) - 60 if historical else now - stamp >= 86400)
             or not isinstance(report.get("actions"), list)):
         return {}, None, False
     seen = defaultdict(list)
@@ -68,9 +69,38 @@ def classify(action, dates):
     return "unknown", "Visibilité CPF à vérifier"
 
 
+def details(remote, actions, catalogue):
+    pair = action_pair(remote)
+    dates = [remote["start"], remote["end"]]
+    action = actions.get(pair, {})
+    state, label = classify(action, dates)
+    r = dict(price="", price_issue=False, cpf_other="", cpf_link=link(pair), cpf_state=state, cpf_label=label,
+             cpf_issue=period_issue(pair[0], dates[0]))
+    # A session displayed only on the predecessor is not proof of
+    # publication on the matched action. Keep its separate warning and URL.
+    if state != "visible" and not r["cpf_issue"] and remote["course"] in ("SSIAP 1", "SSIAP 3"):
+        others = {action_pair(s) for s in catalogue
+                  if s["course"] == remote["course"] and s["city"] == remote["city"]
+                  and action_pair(s) != pair and str(s["offer"]).lower() in CERTIFICATES
+                  and CERTIFICATES[s["offer"].lower()][2] < dates[0]
+                  and classify(actions.get(action_pair(s), {}), dates)[0] == "visible"}
+        if len(others) == 1:
+            r["cpf_other"] = link(others.pop())
+            r.update(cpf_state="other", cpf_label="Date sur l’ancienne fiche CPF")
+    cents = action.get("price_cents")
+    if type(cents) is int and cents > 0:
+        euros, centimes = divmod(cents, 100)
+        r["price"] = f"{euros:,}".replace(",", " ") + (f",{centimes:02}" if centimes else "") + " €"
+        r["price_issue"] = remote["course"] == "SSIAP 1" and dates[0] >= "2027-01-01" and cents != 123000
+    return r
+
+
 def annotate(rows, view, data, records, now):
     """Only invoked after matching and synchronisation, on the admin GET."""
     actions, checked, busy = evidence(data, now.timestamp())
+    if view.get("historical"):
+        # Never combine a historical EDOF row with results from another public check.
+        actions, checked = {}, view["saved_cpf_at"]
     view.update(cpf_checked=checked, cpf_busy=busy)
     sessions = {record["id"]: record for record in records if record.get("id")}
     counts = (session_catalogue.registered_counts() or {}) if rows else {}
@@ -88,35 +118,14 @@ def annotate(rows, view, data, records, now):
             r["seats"] = f"{count} / {cap} inscrits" + (" · capacité par défaut" if default else "")
             r["full"] = count >= cap
         remote = r["remote"]
-        if not remote or not view["current"] or not r["dates_confirmed"]:
+        if not remote or not r["dates_confirmed"]:
             continue
-        pair = action_pair(remote)
-        dates = [remote["start"], remote["end"]]
-        action = actions.get(pair, {})
-        state, label = classify(action, dates)
-        if busy:
-            label = "Contrôle CPF en cours"
-        r.update(cpf_link=link(pair), cpf_state=state, cpf_label=label,
-                 cpf_issue=period_issue(pair[0], dates[0]))
-        cert = CERTIFICATES.get(str(pair[0]).lower())
+        r.update(r.get("saved_cpf") or details(remote, actions, data["rows"]))
+        if busy and not r.get("saved_cpf"):
+            r["cpf_label"] = "Contrôle CPF en cours"
+        cert = CERTIFICATES.get(str(remote["offer"]).lower())
         if cert and not r["cpf_issue"] and now.date().isoformat() < cert[1]:
             r["cpf_note"] = f"{cert[0]} active à partir du 01/01/{cert[1][:4]}."
-        # A session displayed only on the predecessor is not proof of
-        # publication on the matched action. Keep its separate warning and URL.
-        if state != "visible" and not r["cpf_issue"] and r["course"] in ("SSIAP 1", "SSIAP 3"):
-            others = {action_pair(s) for s in data["rows"]
-                      if s["course"] == r["course"] and s["city"] == r["city"]
-                      and action_pair(s) != pair and str(s["offer"]).lower() in CERTIFICATES
-                      and CERTIFICATES[s["offer"].lower()][2] < dates[0]
-                      and classify(actions.get(action_pair(s), {}), dates)[0] == "visible"}
-            if len(others) == 1:
-                r["cpf_other"] = link(others.pop())
-                r.update(cpf_state="other", cpf_label="Date sur l’ancienne fiche CPF")
-        cents = action.get("price_cents")
-        if type(cents) is int and cents > 0:
-            euros, centimes = divmod(cents, 100)
-            r["price"] = f"{euros:,}".replace(",", " ") + (f",{centimes:02}" if centimes else "") + " €"
-            r["price_issue"] = r["course"] == "SSIAP 1" and dates[0] >= "2027-01-01" and cents != 123000
         if r["tone"] == "ok":
             if r["cpf_issue"] or r["cpf_state"] == "absent":
                 r["display_tone"] = "bad"

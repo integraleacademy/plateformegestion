@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, jsonify, render_template, request, session
 import requests
 
-from services import session_catalogue, edof_daily, edof_recovery, sync_timing, cpf_visibility
+from services import session_catalogue, edof_daily, edof_display, edof_recovery, sync_timing, cpf_visibility
 
 PARIS = ZoneInfo("Europe/Paris")
 BRIDGE = "https://gestionstagiaires-r5no.onrender.com/api/integrations/edof-sessions"
@@ -53,6 +53,7 @@ def connect(services):
         hash TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS edof_display_check (
         id INTEGER PRIMARY KEY CHECK(id=1), checked REAL NOT NULL, matches TEXT NOT NULL)""")
+    edof_display.install(db)
     edof_daily.install(db)
     edof_recovery.install(db)
     return db
@@ -124,7 +125,7 @@ def revision(local, version):
     return hashlib.sha256(body).hexdigest()
 
 
-def compare(planning, data, links, now):
+def compare(planning, data, links, now, *, observations=None):
     """Match only by course/variant, centre and both dates or a known earlier range.
     A collision requires a deliberate local link. Never choose by proximity alone.
     """
@@ -173,7 +174,7 @@ def compare(planning, data, links, now):
         # dates are independent of whether someone can currently register.
         registration = ""
         dates_confirmed = False
-        if remote and current:
+        if remote and checked:
             registration = remote.get("registration")
             if registration not in ("open", "closed"):
                 registration = "unknown"
@@ -186,8 +187,6 @@ def compare(planning, data, links, now):
             label = "Planning à compléter"
         elif not checked:
             tone, label = "new", "En attente de contrôle"
-        elif not current:
-            label = "Contrôle en cours" if busy else "À revérifier"
         elif linked and not remote:
             label = "Lien à vérifier"
         elif len(selected) > 1 or (selected and counts[selected[0]["key"]] > 1):
@@ -209,6 +208,14 @@ def compare(planning, data, links, now):
             label = "Dates à rapprocher"
         elif data.get("complete") and not any(duplicates[r["key"]] > 1 for r in data["rows"] if same_family(local,r)):
             tone, label = "bad", "Non trouvée à ces dates"
+        # Save only the observation, before applying the existing freshness
+        # rules. Stale data must not confirm a write or influence automation.
+        if observations is not None and checked:
+            observations[slot] = edof_display.observation(remote, tone, label, registration, dates_confirmed)
+        if not current:
+            registration, dates_confirmed = "", False
+            if checked and local["start"] and local["end"] and local["city"]:
+                tone, label = "warn", "Contrôle en cours" if busy else "À revérifier"
         operations = []
         if remote and fresh and data["online"] and not busy:
             if remote["state"] != "archivee":
@@ -224,6 +231,7 @@ def compare(planning, data, links, now):
                             revision=revision(local,data["version"]), operations=operations)
     undated = [row for row in data["rows"] if not (row["start"] and row["end"])]
     return dict(items_by_slot=output, busy=busy, fresh=fresh, current=current, online=data["online"],
+                uncertain=previous if previous.get("code") == "catalogue_uncertain" else None,
                 undated=undated, dated_count=len(data["rows"])-len(undated), previous_read=current and showing_previous,
                 history=data["history"], last=last, complete=data.get("complete"), checked=checked)
 
@@ -287,8 +295,15 @@ def display_last_complete(db, view, data, planning, links, now):
             row["previously_seen"] = prior[0]
 
 
-def current_view(services):
-    data=exchange()
+def current_view(services, *, for_display=False):
+    try:
+        data=exchange()
+    except Unavailable:
+        if not for_display:
+            raise
+        # An admin can still consult the last results if the bridge itself
+        # is offline. Never use a saved snapshot to build a job or a POST.
+        data=dict(rows=[], history=[], online=False, version="", bridge_down=True)
     if not data["rows"]:
         # EDOF sometimes briefly shows zero offers before its catalogue loads.
         data["complete"]=False
@@ -306,7 +321,8 @@ def current_view(services):
         included=edof_daily.included_slots(db)
         changes=db.execute("SELECT slot,action,at FROM edof_local_log ORDER BY at DESC LIMIT 10").fetchall()
     now=time.time()
-    view=compare(planning,data,links,now)
+    observations = {}
+    view=compare(planning,data,links,now,observations=observations)
     edof_daily.decorate(view,data,excluded,policy,now,holds=holds,internal=internal,included=included)
     with closing(connect(services)) as db,db:
         edof_recovery.decorate(db,view,data,now)
@@ -315,6 +331,14 @@ def current_view(services):
         if view["readback"]:
             view["readback"]["seen"] = dates_seen(view,view["readback"]["change"])
         display_last_complete(db,view,data,planning,links,now)
+        signatures = {slot: revision(local, links.get(slot)) for slot, local in planning.items()}
+        edof_display.remember(db, data, observations, signatures, now)
+        if for_display:
+            view["change"] = last_catalogue_change(view)
+            view["bridge_down"] = data.get("bridge_down", False)
+            edof_display.present(db, view, data, signatures)
+            if view["bridge_down"] and not view["historical"]:
+                raise Unavailable("Connexion indisponible. Aucun relevé EDOF enregistré.")
     view["changes"]=[dict(item=planning.get(s),action=a,at=t) for s,a,t in changes]
     return data,view,records
 
@@ -468,7 +492,7 @@ def register(app, services):
             if request.method == "POST":
                 response = jsonify(submit(request.form))
             else:
-                data, view, records = current_view(services)
+                data, view, records = current_view(services, for_display=True)
                 # Filter only the presentation, after matching against the full
                 # catalogue. Never narrow daily processing to the selected course.
                 now = datetime.fromtimestamp(time.time(), PARIS)
@@ -495,7 +519,7 @@ def register(app, services):
                 all_ok = bool(upcoming) and all(r["display_tone"] == "ok" for r in upcoming)
                 response = jsonify(busy=view["busy"] or view["cpf_busy"],html=render_template("session_edof.html",view=view, rows=rows,
                     groups=groups, upcoming=upcoming, families=families, all_ok=all_ok,
-                    change=last_catalogue_change(view),
+                    change=view["change"],
                     next_sync=sync_timing.edof_window(now, view["daily_check"]),
                     cities=CITIES, states=STATES, registrations=REGISTRATIONS, actions=OPERATIONS,
                     stamp=lambda t:datetime.fromtimestamp(t,PARIS).strftime("%d/%m/%Y à %H h %M") if t else "En attente"))

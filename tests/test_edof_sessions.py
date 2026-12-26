@@ -197,7 +197,17 @@ def test_edof_filters_live_courses_independently_of_planning(site):
         legacy = client.get(panel + query).json["html"]
         assert legacy.count('data-ed-tone=') == 6 and 'À venir · 5 parcours' in legacy
     data.update(checked=None, history=[], rows=[])
-    header = client.get(panel).json["html"].split("</template>",1)[0]
+    cached = client.get(panel).json["html"]
+    assert 'Dernier état connu au' in cached and 'En attente du premier contrôle' not in cached
+    assert '<strong>1</strong> avec inscriptions fermées' in cached and not issued
+
+
+def test_no_snapshot_does_not_invent_a_previous_result(site):
+    client, data, _, issued = site
+    data.update(checked=None, history=[], rows=[], online=False)
+    initial = client.get("/sessions/edof").json["html"]
+    assert 'Dernier état connu au' not in initial
+    header = initial.split("</template>",1)[0]
     assert 'cn-stat cn-ok' not in header and 'à vérifier' not in header and 'En attente du premier contrôle' in header
     assert not issued
 
@@ -229,7 +239,9 @@ def test_catalogue_failure_is_one_incident_not_an_alert_for_every_session(site):
     ]
     html = client.get("/sessions/edof").json["html"]
     head = html.split("</template>",1)[0]
-    assert 'Catalogue à relire' in head and 'à vérifier' not in head and 'conformes' not in head
+    assert 'Catalogue à relire' not in head and "Une opération reste à confirmer" in html
+    assert "<strong>1</strong> avec inscriptions fermées" in head
+    assert "EDOF OK" not in html and "Dernier état connu au" in html
     assert 'en attente d’une nouvelle lecture' in html and 'data-ed-confirm="update"' not in html
     assert not issued
 
@@ -327,7 +339,7 @@ def test_direct_controls_only_in_table_and_one_link_per_session(site):
     assert not issued
 
 
-def test_closed_registration_visible_on_session_card_only_when_all_followed_paths_closed(site):
+def test_closed_registration_visible_on_session_card_only_when_all_followed_paths_closed(site, monkeypatch):
     client, data, records, issued = site
     def card():
         html = client.get("/sessions/edof").json["html"]
@@ -335,6 +347,7 @@ def test_closed_registration_visible_on_session_card_only_when_all_followed_path
 
     assert '>EDOF À VÉRIFIER</a>' in card()
     data["rows"][0].update(state="validee",registration="closed")
+    data.update(checked=time.time(), version="v2")
     assert '>EDOF · INSCRIPTIONS FERMÉES</a>' in card()
     records[0].update(catalogue_standard_start="",date_debut="2099-01-05")
     badge = card()
@@ -342,8 +355,8 @@ def test_closed_registration_visible_on_session_card_only_when_all_followed_path
     html = client.get("/sessions/edof").json["html"]
     assert 'cn-badge cn-bad">Présente · inscriptions fermées' in html
     assert 'EDOF · INSCRIPTIONS FERMÉES' in html and 'INTROUVABLE' not in html
-    data["checked"] -= 86401
-    assert '>EDOF À VÉRIFIER</a>' in card() and not issued
+    monkeypatch.setattr(time, "time", lambda: data["checked"] + 86401)
+    assert '>EDOF · INSCRIPTIONS FERMÉES · ' in card() and not issued
 
 
 def test_edof_badge_requires_all_pathways_to_be_confirmed(site):
@@ -360,7 +373,8 @@ def test_edof_badge_requires_all_pathways_to_be_confirmed(site):
     assert '>EDOF EN COURS</a>' in card()
     data["history"].pop(0)
     data["checked"] -= 86401
-    assert '>EDOF À VÉRIFIER</a>' in card()
+    stale = card()
+    assert '>EDOF · CONFORME · ' in stale and 'cn-warn' in stale and 'EDOF OK' not in stale
     data["checked"] = time.time()
     data["rows"].pop(0)
     missing = card()
@@ -1428,3 +1442,103 @@ def test_wrong_ssiap_certification_blocks_automatic_copy_but_never_creates_a_dup
     assert not model and "RS5641" in why
     html=client.get("/sessions/edof").json["html"]
     assert "RS5641 ne couvre pas" in html and "CERTIFICATION À VÉRIFIER" in html and not issued
+
+
+def _last_banner(html):
+    return re.search(r'<div class="cn-note ed-last"[^>]+>', html)
+
+
+@pytest.mark.parametrize("online,age", [(False, 50), (False, 2 * 86400), (True, 2 * 86400)])
+def test_last_known_bootstraps_from_catalogue_without_enabling_actions(site, online, age):
+    client, data, _, issued = site
+    data.update(checked=time.time()-age, online=online, cpf={})
+    data["history"][0]["at"] = data["checked"]
+    date = edof.datetime.fromtimestamp(data["checked"], edof.PARIS).strftime("%d/%m/%Y à %H h %M")
+    html = client.get("/sessions/edof").json["html"]
+    assert "hidden" not in _last_banner(html)[0] and f"Dernier état connu au {date}" in re.sub("<[^>]+>", "", html)
+    assert ("Connexion EDOF temporairement indisponible" in html) == (not online)
+    head = html.split("</template>", 1)[0]
+    assert "<strong>1</strong> ouverte sur EDOF" in head and "<strong>1</strong> avec inscriptions fermées" in head
+    assert "<strong>2</strong> à confirmer sur le CPF" in head and "conforme" not in head
+    assert "à vérifier" not in head
+    assert 'data-ed-registration="open"' in html and 'data-ed-registration="closed"' in html
+    assert 'data-ed-confirm=' not in html and "Catalogue à relire" not in html
+    for op in ("close", "delete", "update", "open", "create"):
+        assert client.post("/sessions/edof", data=payload(data, op, confirmed="yes", reference="S27A")).status_code == 409
+    _, operational, _ = edof.current_view(host)
+    if age > 86400:
+        assert not operational["current"] and not operational["fresh"]
+        assert not any(r["dates_confirmed"] or r["registration"] or r["automatic"]
+                       for r in operational["items_by_slot"].values())
+    assert not issued
+
+
+def test_long_outage_and_bridge_failure_only_restore_for_authorized_reads(site, monkeypatch):
+    client, data, _, issued = site
+    data.update(checked=time.time()-9*86400, online=False, cpf={})
+    edof.current_view(host)  # No admin page open during the last scan.
+    _public(data, dict(offer="SSIAP1", action="PUGET", result="complete",
+                       dates=[["2099-01-05","2099-01-15"]], price_cents=123000))
+    data["cpf"]["checked"] += 600
+    edof.current_view(host)
+    with closing(edof.connect(host)) as db:
+        cache = db.execute("SELECT matches,cpf FROM edof_last_display").fetchone()
+        assert "test-bridge" not in str(cache) and "a"*32 not in str(cache)
+    data.update(rows=[], checked=None, version="", history=[], cpf={})
+    def unavailable(*args):
+        raise edof.Unavailable("bridge offline")
+    for disconnected in (False, True):
+        if disconnected:
+            monkeypatch.setattr(edof, "exchange", unavailable)
+        response = client.get("/sessions/edof")
+        assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
+        html = response.json["html"]
+        assert "hidden" not in _last_banner(html)[0] and 'data-ed-confirm=' not in html
+        assert 'data-ed-registration="closed"' in html and 'data-ed-flags="cpf-visible' in html
+        assert "Lecture CPF du" in html and "1 230 €" in html and "EDOF OK" not in html
+    with pytest.raises(edof.Unavailable):
+        edof.current_view(host)
+    assert client.post("/sessions/edof", data=dict(operation="delete", csrf="valid")).status_code == 503
+    with client.session_transaction() as auth:
+        auth["admin_email"] = "other"
+    assert client.get("/sessions/edof").status_code == 403 and not issued
+
+
+@pytest.mark.parametrize("change", ["planning", "link", "exclusion"])
+def test_historical_display_follows_local_changes(site, change):
+    client, data, records, issued = site
+    data["checked"] -= 2*86400
+    edof.current_view(host)
+    if change == "planning":
+        records[0]["catalogue_standard_start"] = "2099-01-06"
+    else:
+        with closing(edof.connect(host)) as db, db:
+            if change == "link":
+                db.execute("INSERT INTO edof_links VALUES(?,?,?)", ("demo.base", "j"*32, time.time()))
+            else:
+                edof.edof_daily.set_excluded(db,"demo.base",True)
+    data.update(checked=None, history=[], rows=[], online=False)
+    html = client.get("/sessions/edof").json["html"]
+    assert 'data-ed-registration="open"' not in html and "S27A" not in html
+    assert 'data-ed-registration="closed"' in html and "S27B" in html and not issued
+    if change == "exclusion":
+        assert "Exclue du contrôle" in html and "<strong>1</strong> à venir" in html
+    else:
+        assert "Parcours nouveau ou modifié" in html
+
+
+def test_reconnection_replaces_snapshot_and_never_blends_cpf_versions(site):
+    client, data, _, issued = site
+    data.update(online=False, checked=time.time()-200000)
+    first = client.get("/sessions/edof").json["html"]
+    assert 'data-ed-flags="cpf-visible' in first and 'data-ed-registration="closed"' in first
+    data.update(online=True, checked=time.time(), version="new", cpf={})
+    data["rows"][1]["registration"] = "open"
+    fresh = client.get("/sessions/edof").json["html"]
+    assert "hidden" in _last_banner(fresh)[0] and 'data-ed-confirm="close"' in fresh
+    assert 'data-ed-registration="closed"' not in fresh
+    data.update(online=False, checked=None, rows=[], version="", history=[])
+    cached = client.get("/sessions/edof").json["html"]
+    assert "hidden" not in _last_banner(cached)[0] and "<strong>2</strong> ouvertes sur EDOF" in cached
+    assert 'data-ed-flags="cpf-visible' not in cached and "Visibilité CPF à vérifier" in cached
+    assert not issued

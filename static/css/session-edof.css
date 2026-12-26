@@ -1,5 +1,17 @@
 .ed-panel .cn-symbol { background:#134c4b; color:#d5f3ea }
 .ed-panel .cn-symbol .icon { width:24px; height:24px }
+.ed-panel .ed-last {
+  display:flex; align-items:center; gap:12px; margin:0 18px 14px; padding:12px 15px;
+  background:#fff1df; border:1px solid #f6b569; border-left:5px solid #e86a10;
+  border-radius:10px; color:#853808; font-size:.94rem; line-height:1.45; overflow-wrap:anywhere
+}
+.ed-last svg { flex:none; width:24px; height:24px; color:#b64a07 }
+.ed-stamp { display:inline-block }
+.ed-last strong { display:block; font-size:1.03rem; font-weight:740; font-variant-numeric:tabular-nums }
+@media (max-width:810px) {
+  .ed-panel .ed-last { margin:0 12px 12px; padding:10px; gap:8px; align-items:flex-start }
+  .ed-last svg { width:20px; height:20px; margin-top:2px }
+}
 .ed-cpf { display:grid; justify-items:start; gap:4px; padding-top:7px; margin-top:7px; border-top:1px solid var(--line); font-size:.9rem; line-height:1.35; overflow-wrap:anywhere }
 .ed-cpf a { color:#165b80; font-weight:650; text-decoration:underline; text-underline-offset:2px }
 .ed-panel .ed-cpf-ok, #ed-dialog .ed-cpf-ok { color:#12604d }

@@ -451,7 +451,8 @@ def protect_all_routes():
     # Server-to-server room endpoints validate their own shared bearer token.
     if path.startswith("/api/shared-rooms/"):
         return None
-    if path in ("/api/integrations/gestionstagiaires/jury-identite", "/api/integrations/session-catalogue", edof_sessions.CLAIM):
+    if path in ("/api/integrations/gestionstagiaires/jury-identite", "/api/integrations/session-catalogue",
+                "/api/integrations/cnaps-sessions", edof_sessions.CLAIM):
         return None  # Each integration checks its own bearer token.
 
     # ✅ autoriser page login / logout
@@ -7750,6 +7751,34 @@ def session_trainee_counts():
     response.headers["Cache-Control"] = "private, no-store"
     if counts is None:
         response.status_code = 503
+    return response
+
+
+@app.get("/api/integrations/cnaps-sessions")
+def cnaps_upcoming_sessions():
+    """Dates d'affectation uniquement, y compris les parcours en alternance."""
+    token = os.environ.get("CNAPS_SESSIONS_TOKEN", "").strip()
+    if not token or not hmac.compare_digest(request.headers.get("Authorization", "").encode(), ("Bearer " + token).encode()):
+        abort(401)
+
+    today = datetime.now(ZoneInfo("Europe/Paris")).date()
+    periods = []
+    for row in load_sessions()["sessions"]:
+        if row.get("formation") not in ("APS", "A3P"):
+            continue
+        start = parse_date(row.get("date_debut"))
+        end = parse_date(row.get("date_fin"))
+        if not start or not end or end < start or session_dashboard_status(row, start, end, today) != "a-venir":
+            continue
+        periods.append({
+            "formation": row["formation"],
+            "start": start.date().isoformat(),
+            "end": end.date().isoformat(),
+            "alternance": "alternance" in (row.get("display_name") or "").casefold(),
+        })
+
+    response = jsonify(version=1, sessions=periods)
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

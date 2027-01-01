@@ -100,6 +100,51 @@ class TrackingTests(unittest.TestCase):
         data = self.summary()["cards"]["demo"]
         self.assertEqual((data["F"]["tone"], data["E"]["tone"]), ("warn", "ok"))
 
+    def test_first_aps_timetable_preserves_confirmed_periods_and_history(self):
+        self.training.update(elearning={"start": "2031-02-01", "end": "2031-02-07"},
+                             presentiel={"start": "2031-02-10", "end": "2031-02-20"})
+        self.assertEqual(self.send(), 303)
+        before = self.read()
+        self.training["apsPlanningMode"] = "elearning_presentiel"
+        self.items.append(dict(id="new", formation="A3P", date_debut="2031-09-01",
+                               date_fin="2032-06-29", date_exam="2032-06-30"))
+        data = self.summary()
+        self.assertEqual((data["ok"], data["todo"]), (1, 1))
+        self.assertEqual(data["cards"]["demo"]["F"]["ref"], "101")
+        for key in ("F", "E"):
+            self.assertEqual(data["cards"]["new"][key]["tone"], "new")
+        self.assertEqual(self.read(), before)
+        for change in (dict(apsPlanningMode="full_presentiel"), dict(apsPlanningMode="unknown"),
+                       dict(elearning={"start": "2031-02-01", "end": "2031-02-08"}),
+                       dict(presentiel=None), dict(room="Paris"), dict(date_fin="2031-02-22"),
+                       dict(date_exam="2031-02-25")):
+            with self.subTest(change=change), patch.dict(self.training, change):
+                self.assertEqual(self.summary()["todo"], 2)
+
+    def test_onsite_aps_mode_requires_the_full_confirmed_period(self):
+        self.training["presentiel"] = {"start": "2031-02-01", "end": "2031-02-20"}
+        self.assertEqual(self.send(), 303)
+        self.training["apsPlanningMode"] = "full_presentiel"
+        self.assertEqual(self.summary()["ok"], 1)
+        self.training["apsPlanningMode"] = "elearning_presentiel"
+        self.assertEqual(self.summary()["todo"], 1)
+
+    def test_insufficient_or_conflicting_evidence_keeps_mode_alert(self):
+        for code, old_mode, distance, centre, new_mode in (
+                ("APS", "", None, None, "elearning_presentiel"),
+                ("APS", "", None, "2031-02-02", "full_presentiel"),
+                ("APS", "", "2031-02-11", "2031-02-10", "elearning_presentiel"),
+                ("APS", "full_presentiel", "2031-02-07", "2031-02-10", "elearning_presentiel"),
+                ("APS", "elearning_presentiel", "2031-02-07", "2031-02-10", ""),
+                ("A3P", "", "2031-02-07", "2031-02-10", "elearning_presentiel")):
+            with self.subTest(code=code, old=old_mode, new=new_mode, centre=centre):
+                row = dict(code=code, mode=old_mode, date="2031-02-01", fin="2031-02-20",
+                           distance=distance and {"start": "2031-02-01", "end": distance},
+                           centre=centre and {"start": centre, "end": "2031-02-20"})
+                rec = dict(ref="101", date=row["date"], source=row)
+                result = tracking._part(dict(row, mode=new_mode), rec, "F", False)
+                self.assertEqual(result["tone"], "warn")
+
     def test_daily_run_does_not_update_last_confirmed_write(self):
         self.assertEqual(self.send(), 303)
         self.assertEqual(self.send("stable", 2), 303)

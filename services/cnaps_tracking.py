@@ -82,6 +82,26 @@ def _revision(version, rows):
     return sha256(json.dumps([version, rows], sort_keys=True).encode()).hexdigest()
 
 
+def _source_changed(source, previous, key):
+    changed = {k for k, v in source.items() if k != "date" and previous.get(k) != v}
+    if not changed:
+        return False
+    # A first APS timetable can make the mode explicit without changing the
+    # periods already recorded. Never rewrite the evidence or the revision.
+    if (changed != {"mode"} or key != "F" or source.get("code") != "APS"
+            or previous.get("mode") not in (None, "") or source["date"] != previous.get("date")
+            or "distance" not in previous):
+        return True
+    start, end = source["date"], source["fin"]
+    remote, onsite = source.get("distance"), source.get("centre")
+    if source["mode"] == "full_presentiel":
+        return not (remote is None and onsite == {"start": start, "end": end})
+    if source["mode"] == "elearning_presentiel" and isinstance(remote, dict) and isinstance(onsite, dict):
+        return not (remote.get("start") == start and onsite.get("end") == end
+                    and start <= (remote.get("end") or "") < (onsite.get("start") or "") <= end)
+    return True
+
+
 def _part(source, rec, key, withdrawn):
     target = source["date"]
     remote = rec.get("date", "")
@@ -100,7 +120,7 @@ def _part(source, rec, key, withdrawn):
         tone, label = "warn", "À vérifier"
     elif not linked:
         tone, label = "new", "À synchroniser"
-    elif any(previous.get(k) != v for k, v in source.items() if k != "date"):
+    elif _source_changed(source, previous, key):
         tone, label = "warn", "À mettre à jour"
         if previous.get("fin") != source.get("fin"):
             reason = "Fin de formation modifiée"

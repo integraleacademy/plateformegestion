@@ -10,6 +10,9 @@
       <div class="overview-label">{{ icon('calendar') }} Calendrier</div>
       <h2>Dates de la session</h2>
       {{ milestones(s) }}
+      {% if ssiap_assignment and ssiap_assignment.current %}
+      <p>Formateur SSIAP 1 · <strong>{{ ssiap_assignment.current }}</strong></p>
+      {% endif %}
     </section>
     <div class="sheet-follow">
       {% if with_steps %}

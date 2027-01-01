@@ -768,6 +768,25 @@ a.back:hover{ background:#d9a848 !important; }
     </div>
   </div>
 
+  {% if ssiap_assignment %}
+  <form method="post" action="{{ url_for('assign_ssiap_trainer', sid=s.id) }}" style="margin:18px 0">
+    <input type="hidden" name="csrf_token" value="{{ session_location_csrf() }}">
+    <input type="hidden" name="revision" value="{{ ssiap_assignment.revision }}">
+    <label for="ssiapLead"><strong>Formateur principal SSIAP 1</strong></label>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0">
+      <select id="ssiapLead" name="trainer_id" required aria-describedby="ssiapLeadHelp"
+              style="min-width:0;max-width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:10px;background:white">
+        <option value="" disabled {% if ssiap_assignment.current not in planning_trainers %}selected{% endif %}>Choisir un formateur</option>
+        {% for fid, name in ssiap_assignment.options %}
+        <option value="{{ fid }}" {% if name == ssiap_assignment.current %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn gold" {% if not ssiap_assignment.options %}disabled{% endif %}>Enregistrer l’affectation</button>
+    </div>
+    <p class="muted" id="ssiapLeadHelp">Vous pouvez nommer le formateur avant de préparer les horaires. Cette action ne génère ni planning ni contrat.</p>
+  </form>
+  {% endif %}
+
   {% if s.formation == "A3P" %}
     {% if s.get('a3pPlanningEditorDraft') is not none %}
       <p class="muted" style="margin-top:12px;">📝 Un brouillon du planning est enregistré. <a href="{{ url_for('edit_a3p_planning_page', sid=s.id) }}">Reprendre les modifications</a>. Les documents utilisent encore le dernier planning validé.</p>
@@ -1166,9 +1185,10 @@ a.back:hover{ background:#d9a848 !important; }
       {% endif %}
       <label for="apsFormateur" style="display:block;margin-top:14px;"><strong>{% if s.formation in ["SSIAP", "SSIAP1"] or ("SSIAP" in (s.formation|string|upper) and s.formation != "AFC_APS_SSIAP") %}Formateur SSIAP 1{% else %}Nom et prénom du formateur{% endif %}</strong></label>
       <select id="apsFormateur" name="formateur" style="width:100%;margin-top:8px;padding:12px;border:1px solid #dcdfe5;border-radius:12px;background:#fff;" required aria-describedby="apsFormateurHelp">
-        <option value="" disabled selected>Choisir un formateur</option>
+        {% set lead = ssiap_assignment.current if ssiap_assignment else '' %}
+        <option value="" disabled {% if lead not in planning_trainers %}selected{% endif %}>Choisir un formateur</option>
         {% for trainer in planning_trainers %}
-        <option value="{{ trainer }}">{{ trainer }}</option>
+        <option value="{{ trainer }}" {% if trainer == lead %}selected{% endif %}>{{ trainer }}</option>
         {% endfor %}
       </select>
       <p id="apsFormateurHelp" class="muted" style="margin:8px 0 0;">{% if not planning_trainers %}Aucun formateur enregistré. Ajoutez un formateur dans le répertoire, puis actualisez cette page. {% endif %}<a href="{{ url_for('formateurs_home') }}" target="_blank" rel="noopener">Gérer les formateurs</a></p>
@@ -1371,7 +1391,11 @@ a.back:hover{ background:#d9a848 !important; }
       </div>
     {% endif %}
   {% else %}
+    {% if ssiap_assignment and ssiap_assignment.current %}
+    <p style="margin-top:10px;">Formateur affecté au SSIAP 1 · <strong>{{ ssiap_assignment.current }}</strong></p>
+    {% else %}
     <p class="muted" style="margin-top:10px;">Aucun formateur détecté dans le planning.</p>
+    {% endif %}
   {% endfor %}
 </section>
 <style>

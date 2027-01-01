@@ -1308,7 +1308,11 @@ def build_aps_session_planning(session_data, payload=None):
         raise ValueError("La date de début de session est obligatoire.")
     formateur = (payload.get("trainer") or payload.get("formateur") or "").strip()
     room = (payload.get("room") or session_data.get("salle") or "Intégrale Academy – 54 chemin du Carreou – 83480 PUGET-SUR-ARGENS").strip()
-    return build_aps_planning_data(start_dt.date(), formateur, room, mode, end_date=end_dt.date() if end_dt else None, exam_iso=aps_local_date_iso(session_data.get("date_exam")), session_id=session_data.get("id"))[0]
+    return build_aps_planning_data(
+        start_dt.date(), formateur, room, mode, end_date=end_dt.date() if end_dt else None,
+        exam_iso=aps_local_date_iso(session_data.get("date_exam")), session_id=session_data.get("id"),
+        catalogue=session_data,
+    )[0]
 
 
 def build_ssiap_planning(session_data, payload=None):
@@ -1717,7 +1721,36 @@ def generateApsFullPresentielPlanning(start_date, formateur, salle, end_date=Non
     days, totals, total_hours = build_aps_planning(start_date, end_date=end_date, exam_iso=exam_iso)
     return aps_blocks_to_planning_data(days, formateur, salle, "full_presentiel"), totals, total_hours
 
-def generateApsElearningPresentielPlanning(start_date, formateur, salle, end_date=None, exam_iso="", session_id=None):
+def aps_catalogue_remote_days(session_data, start_date, end_date, exam_iso):
+    """Keep advertised dates on new plans and when regenerating a matching timetable."""
+    if not session_data:
+        return None
+    if not session_data.get("remote_end") or not session_data.get("onsite_start"):
+        return None
+    if {"remote_end", "onsite_start"} & set(session_data.get("catalogue_cleared_periods") or ()):
+        return None
+    if session_data.get("apsPlanningData") or session_data.get("planning_pdf"):
+        old = aps_modality_ranges(session_data.get("apsPlanningData") or [])
+        if (old.get("elearning", {}).get("end") != session_data["remote_end"]
+                or old.get("presentiel", {}).get("start") != session_data["onsite_start"]):
+            return None
+
+    remote = parse_date(session_data["remote_end"])
+    onsite = parse_date(session_data["onsite_start"])
+    if (not remote or not onsite or not end_date
+            or not start_date <= remote.date() < onsite.date() <= end_date
+            or not is_aps_training_day(remote.date(), exam_iso)
+            or next_aps_training_day(remote.date(), exam_iso) != onsite.date()):
+        raise ValueError("Vérifiez la fin du distanciel et le début du présentiel dans la fiche APS.")
+    days = len(aps_working_days_between(start_date, remote.date(), exam_iso))
+    if days * APS_MAX_DAILY_MINUTES < APS_ELEARNING_MINUTES:
+        raise ValueError(aps_impossible_period_message(
+            start_date, remote.date(), days * APS_MAX_DAILY_MINUTES, APS_ELEARNING_MINUTES
+        ))
+    return days
+
+
+def generateApsElearningPresentielPlanning(start_date, formateur, salle, end_date=None, exam_iso="", session_id=None, *, remote_days=None):
     sequence = [dict(item, remainingMinutes=int(item["durationMinutes"])) for item in APS_ELEARNING_PRESENTIEL_MODULES]
     expected_elearning = sum(item["durationMinutes"] for item in sequence if item["modality"] == "elearning")
     expected_presentiel = sum(item["durationMinutes"] for item in sequence if item["modality"] == "presentiel")
@@ -1735,10 +1768,18 @@ def generateApsElearningPresentielPlanning(start_date, formateur, salle, end_dat
     planning = []
     totals = {}
     elearning_day_count = math.ceil(expected_elearning / APS_MAX_DAILY_MINUTES)
+    targets = [min(APS_MAX_DAILY_MINUTES, expected_elearning - i * APS_MAX_DAILY_MINUTES)
+               for i in range(elearning_day_count)]
+    if remote_days and remote_days > elearning_day_count:
+        # Keep every advertised day active using half-hour units, as in the UV reference.
+        units, extra = divmod(expected_elearning // 30, remote_days)
+        if not units:
+            raise ValueError("La période de distanciel APS est trop longue pour le volume prévu.")
+        targets = [30 * (units + (i < extra)) for i in range(remote_days)]
     elearning_day_limits = grouped_day_minutes(
         [item for item in sequence if item["modality"] == "elearning"],
-        [APS_MAX_DAILY_MINUTES] * elearning_day_count,
-        [min(APS_MAX_DAILY_MINUTES, expected_elearning - i * APS_MAX_DAILY_MINUTES) for i in range(elearning_day_count)],
+        [APS_MAX_DAILY_MINUTES] * len(targets),
+        targets,
     )
 
     # 1) Les 51h maximales d'e-learning sont placées au début de session,
@@ -1983,9 +2024,13 @@ def generate_a3p_simple_pdf(session_data, output_path, kind="planning", contract
         return generate_a3p_trainer_contract_pdf(session_data, contract or {}, output_path)
     raise ValueError("Type de document A3P invalide.")
 
-def build_aps_planning_data(start_date, formateur, salle, planning_mode="full_presentiel", end_date=None, exam_iso="", session_id=None):
+def build_aps_planning_data(start_date, formateur, salle, planning_mode="full_presentiel", end_date=None, exam_iso="", session_id=None, *, catalogue=None):
     if planning_mode == "elearning_presentiel":
-        return generateApsElearningPresentielPlanning(start_date, formateur, salle, end_date=end_date, exam_iso=exam_iso, session_id=session_id)
+        remote_days = aps_catalogue_remote_days(catalogue, start_date, end_date, exam_iso)
+        return generateApsElearningPresentielPlanning(
+            start_date, formateur, salle, end_date=end_date, exam_iso=exam_iso,
+            session_id=session_id, remote_days=remote_days,
+        )
     return generateApsFullPresentielPlanning(start_date, formateur, salle, end_date=end_date, exam_iso=exam_iso)
 
 
@@ -3597,7 +3642,10 @@ def generate_aps_planning_pdf(session_data, formateur, output_path, planning_dat
     if exam_dt and latest_training_date and latest_training_date >= exam_dt.date() and document_profile.get("validate") not in {"ssiap1", "afc_aps_ssiap"}:
         raise ValueError("Impossible de générer le planning : la date de fin de formation doit être antérieure à la date d’examen.")
     if planning_data is None:
-        planning_data, _, _ = (build_ssiap1_planning_data(start_dt.date(), formateur, salle, end_date=latest_training_date, exam_iso=exam_iso, exam_payload=ssiap1_exam_payload(session_data), excluded_dates=ssiap1_excluded_dates_from_payload(session_data)) if document_profile.get("validate") == "ssiap1" else build_aps_planning_data(start_dt.date(), formateur, salle, planning_mode, end_date=latest_training_date, exam_iso=exam_iso, session_id=session_data.get("id")))
+        planning_data, _, _ = (build_ssiap1_planning_data(start_dt.date(), formateur, salle, end_date=latest_training_date, exam_iso=exam_iso, exam_payload=ssiap1_exam_payload(session_data), excluded_dates=ssiap1_excluded_dates_from_payload(session_data)) if document_profile.get("validate") == "ssiap1" else build_aps_planning_data(
+            start_dt.date(), formateur, salle, planning_mode, end_date=latest_training_date,
+            exam_iso=exam_iso, session_id=session_data.get("id"), catalogue=session_data,
+        ))
     # Do not let legacy placeholder rows (for example ``None — None``) leak
     # into a generated planning or inflate its daily totals.
     planning_data = visible_planning_data(planning_data)
@@ -6546,12 +6594,13 @@ APS_A3P_STEPS = [
     {**prefecture_exams.RULE, "formations": ["AFC_APS_SSIAP"]},
 ]
 
+SSIAP_TRAINER_STEP = "Le formateur a été nommé (65 jours avant début de session)"
 SSIAP_STEPS = [
 
     # ============================
     # 📌 SESSION — Article 4
     # ============================
-    {"name": "Le formateur a été nommé (65 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 65},
+    {"name": SSIAP_TRAINER_STEP, "relative_to": "start", "offset_type": "before", "days": 65},
     {"name": "Le contrat d'intervention a été envoyé au formateur (7 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 7},
     {"name": "Le contrat d'intervention formateur a été signé et imprimé (5 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 5},
     {"name": "Le nombre de candidats est de 12 maximum (2 jours avant début de session)", "relative_to": "start", "offset_type": "before", "days": 2},
@@ -7902,6 +7951,61 @@ def jury_link_nonce():
     return session.setdefault("jury_link_nonce", secrets.token_hex(16))
 
 
+def ssiap_assignment_open(row):
+    """Only before the first timetable or contract. Timetabled sessions use their own editor."""
+    return (row.get("formation") in {"SSIAP", "SSIAP1"} and is_ssiap1_session(row)
+            and session_catalogue.level(row) == "1"
+            and not (row.get("archived") or row.get("planning_pdf")
+                     or row.get("apsPlanningData") or session_trainer_contracts(row)))
+
+
+def ssiap_assignment_revision(row):
+    # A tab opened before a change of dates or a replacement cannot overwrite it.
+    fields = ("id", "date_debut", "date_fin", "date_exam", "ssiapTrainer", "formateur", "trainer")
+    return hashlib.sha256(json.dumps([row.get(k) for k in fields]).encode()).hexdigest()
+
+
+def ssiap_assignment_form(row):
+    if not ssiap_assignment_open(row):
+        return None
+    names = [(person["id"], formateur_full_name(person)) for person in load_formateurs()
+             if person.get("id") and formateur_full_name(person)]
+    return {"revision": ssiap_assignment_revision(row),
+            "current": row.get("ssiapTrainer") or row.get("formateur") or row.get("trainer") or "",
+            "options": sorted(names, key=lambda pair: normalize_lookup_text(pair[1]))}
+
+
+@app.post("/sessions/<sid>/ssiap-trainer")
+def assign_ssiap_trainer(sid):
+    token = session.get("session_location_csrf")
+    if not token or not hmac.compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
+        abort(403, description="Rechargez la fiche session avant de réessayer.")
+    data = load_sessions()
+    row = find_session(data, sid)
+    if not row:
+        abort(404)
+    if not ssiap_assignment_open(row) or request.form.get("revision") != ssiap_assignment_revision(row):
+        raise SessionStorageConflict("La fiche a changé. Rechargez la session.")
+    people = load_formateurs()
+    fid = request.form.get("trainer_id", "").strip()
+    person = find_formateur(people, fid) if fid else None
+    name = formateur_full_name(person) if person else ""
+    target = url_for("session_detail", sid=sid, _anchor="planning-section")
+    if not name or sum(normalize_lookup_text(formateur_full_name(p)) == normalize_lookup_text(name)
+                       for p in people) != 1:
+        flash("Sélectionnez un formateur identifiable sans ambiguïté dans le répertoire.", "error")
+        return redirect(target)
+    if row.get("ssiapTrainer") != name:
+        row["ssiapTrainer"] = name
+        stamp = append_planning_history(row, f"Formateur SSIAP 1 affecté — {name}")
+        for step in row.get("steps", []):
+            if step.get("name") == SSIAP_TRAINER_STEP and not step.get("done"):
+                step.update(done=True, done_at=stamp)
+        save_sessions(data)
+    flash(f"{name} est affecté à cette session SSIAP 1. Les dates restent inchangées.", "ok")
+    return redirect(target)
+
+
 @app.route("/sessions/<sid>")
 def session_detail(sid):
     # --- 🔐 Vérification accès préfecture si ?key= est présent ---
@@ -7946,6 +8050,7 @@ def session_detail(sid):
     return render_template(
         "session_detail.html",
         title=f"{session['formation']} — Détail",
+        ssiap_assignment=ssiap_assignment_form(session) if not public_key else None,
         prefecture_item=prefecture_exams.describe(sys.modules[__name__], session, prefecture_exams.today()),
         s=session,
         ft_roster_enabled=bool(os.environ.get("AFC_ATTENDANCE_SYNC_TOKEN", "").strip()),

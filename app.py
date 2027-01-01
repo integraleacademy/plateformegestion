@@ -7951,32 +7951,63 @@ def jury_link_nonce():
     return session.setdefault("jury_link_nonce", secrets.token_hex(16))
 
 
-def ssiap_assignment_open(row):
-    """Only before the first timetable or contract. Timetabled sessions use their own editor."""
-    return (row.get("formation") in {"SSIAP", "SSIAP1"} and is_ssiap1_session(row)
-            and session_catalogue.level(row) == "1"
-            and not (row.get("archived") or row.get("planning_pdf")
-                     or row.get("apsPlanningData") or session_trainer_contracts(row)))
+def trainer_assignment_spec(row):
+    """The timetable editor takes over once there is a plan or contract."""
+    if (row.get("archived") or row.get("planning_pdf") or row.get("apsPlanningData")
+            or session_trainer_contracts(row)):
+        return None
+    formation = row.get("formation")
+    if formation == "A3P":
+        docs = row.get("a3p_documents") or {}
+        if (row.get("a3pPlanningData") or row.get("a3pTrainerContract") or row.get("a3pPlanningPdfUrl")
+                or docs.get("planning") or docs.get("contract") or row.get("a3pTrainerPublicToken")):
+            return None
+        return "A3P", "a3pTrainerName"
+    if formation in {"DESP", "DIRIGEANT"}:
+        return "DESP", "formateur"
+    if formation in {"SSIAP", "SSIAP1"} and is_ssiap1_session(row) and session_catalogue.level(row) == "1":
+        return "SSIAP 1", "ssiapTrainer"
+    return None
 
 
-def ssiap_assignment_revision(row):
+def trainer_assignment_revision(row):
     # A tab opened before a change of dates or a replacement cannot overwrite it.
-    fields = ("id", "date_debut", "date_fin", "date_exam", "ssiapTrainer", "formateur", "trainer")
+    fields = ("id", "formation", "dirigeant_location", "date_debut", "date_fin", "date_exam",
+              "onsite_start", "onsite_end", "ssiapTrainer", "a3pTrainerName", "formateur", "trainer")
     return hashlib.sha256(json.dumps([row.get(k) for k in fields]).encode()).hexdigest()
 
 
-def ssiap_assignment_form(row):
-    if not ssiap_assignment_open(row):
+def trainer_assignment_form(row):
+    spec = trainer_assignment_spec(row)
+    if not spec:
         return None
+    label, field = spec
     names = [(person["id"], formateur_full_name(person)) for person in load_formateurs()
              if person.get("id") and formateur_full_name(person)]
-    return {"revision": ssiap_assignment_revision(row),
-            "current": row.get("ssiapTrainer") or row.get("formateur") or row.get("trainer") or "",
+    return {"revision": trainer_assignment_revision(row), "label": label,
+            "endpoint": "assign_ssiap_trainer" if field == "ssiapTrainer" else "assign_session_trainer",
+            "current": row.get(field) or row.get("formateur") or row.get("trainer") or "",
             "options": sorted(names, key=lambda pair: normalize_lookup_text(pair[1]))}
 
 
-@app.post("/sessions/<sid>/ssiap-trainer")
-def assign_ssiap_trainer(sid):
+def set_a3p_draft_trainer(row, person):
+    """Keep the editor in sync without regenerating or validating any modules."""
+    draft = row.get("a3pPlanningDraftJson") or {}
+    builder = row.get("a3pPlanningBuilder") or {}
+    configs = [draft]
+    if builder:
+        configs.append(builder.get("scheduleConfig", builder))
+    emails = [row.get("a3pTrainerEmail")] + [cfg.get("trainerEmail") for cfg in configs]
+    if any(normalize_lookup_text(mail) != normalize_lookup_text(person.get("email")) for mail in emails if mail):
+        raise SessionStorageConflict("Vérifiez l’adresse du formateur déjà présente dans le brouillon A3P.")
+    for cfg in configs:
+        cfg.update(trainerFirstName=person.get("prenom") or "", trainerLastName=person.get("nom") or "")
+    row["a3pPlanningDraftJson"] = draft
+
+
+@app.post("/sessions/<sid>/ssiap-trainer", endpoint="assign_ssiap_trainer")
+@app.post("/sessions/<sid>/trainer")
+def assign_session_trainer(sid):
     token = session.get("session_location_csrf")
     if not token or not hmac.compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
         abort(403, description="Rechargez la fiche session avant de réessayer.")
@@ -7984,7 +8015,9 @@ def assign_ssiap_trainer(sid):
     row = find_session(data, sid)
     if not row:
         abort(404)
-    if not ssiap_assignment_open(row) or request.form.get("revision") != ssiap_assignment_revision(row):
+    spec = trainer_assignment_spec(row)
+    if (not spec or (request.endpoint == "assign_ssiap_trainer") != (spec[1] == "ssiapTrainer")
+            or request.form.get("revision") != trainer_assignment_revision(row)):
         raise SessionStorageConflict("La fiche a changé. Rechargez la session.")
     people = load_formateurs()
     fid = request.form.get("trainer_id", "").strip()
@@ -7995,14 +8028,18 @@ def assign_ssiap_trainer(sid):
                        for p in people) != 1:
         flash("Sélectionnez un formateur identifiable sans ambiguïté dans le répertoire.", "error")
         return redirect(target)
-    if row.get("ssiapTrainer") != name:
-        row["ssiapTrainer"] = name
-        stamp = append_planning_history(row, f"Formateur SSIAP 1 affecté — {name}")
-        for step in row.get("steps", []):
-            if step.get("name") == SSIAP_TRAINER_STEP and not step.get("done"):
-                step.update(done=True, done_at=stamp)
+    label, field = spec
+    if row.get(field) != name:
+        if field == "a3pTrainerName":
+            set_a3p_draft_trainer(row, person)
+        row[field] = name
+        stamp = append_planning_history(row, f"Formateur {label} affecté — {name}")
+        if field == "ssiapTrainer":
+            for step in row.get("steps", []):
+                if step.get("name") == SSIAP_TRAINER_STEP and not step.get("done"):
+                    step.update(done=True, done_at=stamp)
         save_sessions(data)
-    flash(f"{name} est affecté à cette session SSIAP 1. Les dates restent inchangées.", "ok")
+    flash(f"{name} est affecté à cette session {label}. Les dates restent inchangées.", "ok")
     return redirect(target)
 
 
@@ -8050,7 +8087,7 @@ def session_detail(sid):
     return render_template(
         "session_detail.html",
         title=f"{session['formation']} — Détail",
-        ssiap_assignment=ssiap_assignment_form(session) if not public_key else None,
+        trainer_assignment=trainer_assignment_form(session) if not public_key else None,
         prefecture_item=prefecture_exams.describe(sys.modules[__name__], session, prefecture_exams.today()),
         s=session,
         ft_roster_enabled=bool(os.environ.get("AFC_ATTENDANCE_SYNC_TOKEN", "").strip()),
@@ -8828,6 +8865,11 @@ def session_trainer_contract_summary(session_data):
         normalize_lookup_text(name): {"name": name, "status": "missing"}
         for name in aps_detect_trainers(trainer_contract_planning_data(session_data))
     }
+    if not trainers and not contracts:
+        spec = trainer_assignment_spec(session_data)
+        if spec and session_data.get(spec[1]):
+            name = session_data[spec[1]]
+            trainers[normalize_lookup_text(name)] = {"name": name, "status": "missing"}
     for index, contract in enumerate(contracts):
         name = (contract.get("planningName") or contract.get("trainerName") or "").strip()
         key = normalize_lookup_text(name) if name else f"contract:{contract.get('id') or index}"

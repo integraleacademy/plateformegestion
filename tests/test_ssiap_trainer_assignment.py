@@ -80,3 +80,62 @@ def test_reject_forged_or_unlisted_name(screen):
     assert screen.post("/sessions/alt/ssiap-trainer", data=dict(form, csrf_token="invalid")).status_code == 403
     assert screen.post("/sessions/alt/ssiap-trainer", data=dict(form, trainer_id="free text")).status_code == 302
     assert not app.load_sessions()["sessions"][0].get("ssiapTrainer")
+
+
+def prepare_lead(screen, formation):
+    data = app.load_sessions()
+    row = data["sessions"][0]
+    row.pop("ssiap_level")
+    row.update(formation=formation, display_name=formation + " décembre", dirigeant_location="PARIS")
+    if formation == "DESP":  # Legacy rows keep their own checklist.
+        row["steps"] = [{"name": "Planning", "done": False, "done_at": None}]
+    if formation == "A3P":
+        row["a3pPlanningBuilder"] = {"scheduleConfig": {"lockedModules": {"UV1": ["2027-12-01"]}},
+                                    "days": [{"date": row["date_debut"]}]}
+    app.save_sessions(data)
+    html = screen.get("/sessions/alt").get_data(as_text=True)
+    form = html.split('action="/sessions/alt/trainer"')[1].split('</form>')[0]
+    return dict(re.findall(r'name="(csrf_token|revision)" value="([^"]+)"', form), trainer_id="p1")
+
+
+@pytest.mark.parametrize("formation,field", [("A3P", "a3pTrainerName"), ("DIRIGEANT", "formateur"),
+                                             ("DESP", "formateur")])
+def test_preplanning_assignment(screen, formation, field):
+    form = prepare_lead(screen, formation)
+    before = app.load_sessions()["sessions"][0]
+    assert screen.post("/sessions/alt/ssiap-trainer", data=form).status_code == 409
+    assert screen.post("/sessions/alt/trainer", data=form).status_code == 302
+    saved = app.load_sessions()["sessions"][0]
+    assert saved[field] == "Ada TEST"
+    assert display_trainers(saved, {}) == {"default": ["Ada TEST"]}
+    summary = app.session_trainer_contract_summary(saved)
+    assert summary["details"] == "Ada TEST : Contrat à générer"
+    assert summary["signed"] == 0
+    if formation == "A3P":
+        trainer = {"trainerFirstName": "Ada", "trainerLastName": "TEST"}
+        assert saved["a3pPlanningDraftJson"] == trainer
+        expected_builder = deepcopy(before["a3pPlanningBuilder"])
+        expected_builder["scheduleConfig"].update(trainer)
+        assert saved["a3pPlanningBuilder"] == expected_builder
+    for key in set(saved) | set(before):
+        if key not in (field, "planning_history", "a3pPlanningBuilder", "a3pPlanningDraftJson"):
+            assert saved.get(key) == before.get(key)
+    assert "· <strong>Ada TEST</strong>" in screen.get("/sessions/alt").get_data(as_text=True)
+    assert screen.post("/sessions/alt/trainer", data=dict(form, trainer_id="p2")).status_code == 409
+    assert app.load_sessions()["sessions"][0][field] == "Ada TEST"
+
+
+@pytest.mark.parametrize("formation,change", [
+    ("A3P", {"a3pTrainerPublicToken": "sent"}), ("A3P", {"a3pTrainerEmail": "other@example.org"}),
+    ("A3P", {"a3pTrainerContract": {"status": "signed"}}), ("A3P", {"a3pPlanningData": [{"day": 1}]}),
+    ("A3P", {"a3pTrainerContracts": [{"id": "signed"}]}), ("DIRIGEANT", {"dirigeant_location": "PUGET"}),
+    ("DIRIGEANT", {"apsTrainerContracts": [{"id": "signed"}]}), ("DIRIGEANT", {"archived": True}),
+])
+def test_protected_lead(screen, formation, change):
+    form = prepare_lead(screen, formation)
+    data = app.load_sessions()
+    data["sessions"][0].update(change)
+    app.save_sessions(data)
+    before = deepcopy(app.load_sessions())
+    assert screen.post("/sessions/alt/trainer", data=form).status_code == 409
+    assert app.load_sessions() == before

@@ -1266,6 +1266,13 @@ a.back:hover{ background:#d9a848 !important; }
       <div class="a3p-progress-track" role="progressbar" aria-label="Couverture des 328 heures par les journées prévues" aria-valuemin="0" aria-valuemax="328" aria-valuenow="0"><div id="a3pProgressBar"></div></div>
     </div></div>
     <div class="a3p-workspace">
+{% if s.date_debut == '2027-01-19' and s.date_fin == '2027-03-16' and not s.a3pPlanningData %}
+    <details id="a3pImportApproved">
+      <summary>Importer la répartition validée</summary>
+      <label>Créneaux validés<textarea rows="3" id="a3pApprovedRows" style="width:100%" autocomplete="off"></textarea></label>
+      <button type="button" class="btn small" id="a3pLoadApproved">Prévisualiser les 92 créneaux</button>
+    </details>
+{% endif %}
     <section class="a3p-section a3p-step" data-step="0"><h4>Étape 1 — Informations générales</h4><div class="a3p-fields"><label>Nom du formateur<input name="trainerLastName" value="{{ (s.a3pPlanningDraftJson or {}).trainerLastName or '' }}"></label><label>Prénom du formateur<input name="trainerFirstName" value="{{ (s.a3pPlanningDraftJson or {}).trainerFirstName or '' }}"></label><label>Email<input name="trainerEmail" type="email" value="{{ (s.a3pPlanningDraftJson or {}).trainerEmail or s.a3pTrainerEmail or '' }}"></label><label>Adresse<input name="trainerAddress"></label><label>SIRET / société<input name="trainerCompany"></label><label>Tarif journalier HT<input name="dailyRate" type="number" step="0.01"></label><label>TVA applicable<select name="vatEnabled"><option value="false">Non</option><option value="true">Oui</option></select></label><label>Date début formation<input id="a3pStartDate" name="startDate" type="date" value="{{ s.date_debut }}" required></label><label>Date fin formation<input id="a3pEndDate" name="endDate" type="date" value="{{ s.date_fin }}" required></label><label>Date examen<input id="a3pExamDate" name="examDate" type="date" value="{{ s.date_exam }}" required></label><label>Salle / lieu<input name="room" value="{{ training_location(s) }}"></label></div></section>
     <section class="a3p-section a3p-step" data-step="1">
       <div class="a3p-section-head"><div><h4>Dates et horaires des journées</h4><p id="a3pTableTotals">Renseignez vos journées de formation.</p></div><button class="btn small gold" type="button" id="a3pAddDay">+ Ajouter une date</button></div>
@@ -2558,6 +2565,45 @@ async function init(){const r=getA3pRefs(); if(!r.form)return; r.open?.addEventL
     return '';
   },onCommit:rebuildDays,
 })); builderUtils.bindDateInput(r.exam,{label:'Date d’examen',onCommit:()=>{a3pPreview=[];renderA3p();}}); r.apply?.addEventListener('click',()=>{a3pDays=a3pDays.map(d=>dayPlacements(d.date).length?d:({...d,dayStart:r.defaultStart?.value||'08:30',dayEnd:r.defaultEnd?.value||'17:30'}));a3pPreview=[];renderA3p()}); r.addDay?.addEventListener('click',()=>{a3pDays.push(normalizeDay({date:nextEditableA3pDate(),allowNonWorkingDay:true}));a3pPreview=[];renderA3p()}); r.removeWeekends?.addEventListener('click',()=>{showWeekends=false;rebuildDays()}); r.showWeekends?.addEventListener('click',()=>{showWeekends=true;rebuildDays()}); r.autoFill?.addEventListener('click',autoFill); r.autoFillRest?.addEventListener('click',autoFill); r.save?.addEventListener('click',saveNow); r.editPlanning?.addEventListener('click',()=>{a3pEditBackup=JSON.stringify(a3pPreview);a3pEditing=true;r.editPlanning.style.display='none';r.savePlanning.style.display='';r.cancelPlanning.style.display='';renderPreview()}); r.savePlanning?.addEventListener('click',async()=>{a3pEditing=false;await saveNow();r.editPlanning.style.display='';r.savePlanning.style.display='none';r.cancelPlanning.style.display='none';renderPreview()}); r.cancelPlanning?.addEventListener('click',()=>{if(a3pEditBackup)a3pPreview=JSON.parse(a3pEditBackup);a3pEditing=false;r.editPlanning.style.display='';r.savePlanning.style.display='none';r.cancelPlanning.style.display='none';renderA3p()}); r.prev?.addEventListener('click',()=>goStep(a3pCurrentStep-1)); r.next?.addEventListener('click',()=>goStep(a3pCurrentStep+1)); r.form.addEventListener('input',scheduleSave); r.form.addEventListener('change',e=>{if(!e.target.closest('.a3p-date-field')&&!e.target.matches('[data-i],[data-edit]'))renderA3p({keepDays:true,keepPreview:true});}); async function generateDocs(){console.info('[A3P] clic génération documents A3P'); try{hideError(); const data=payload(); console.info('[A3P] données envoyées API',data); a3pGenerating=true; validateDocsButton(); const resp=await fetch(`/api/sessions/{{ s.id }}/a3p-documents/generate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); const j=await resp.json(); console.info('[A3P] réponse API',j); if(!resp.ok||!j.ok)throw new Error(j.error||'Erreur génération'); location.reload()}catch(err){console.error('[A3P] erreur API génération',err); showError(err)}finally{a3pGenerating=false; validateDocsButton()}} r.form.addEventListener('submit',e=>e.preventDefault()); r.submit?.addEventListener('click',generateDocs); r.genLink?.addEventListener('click',async()=>{try{const resp=await fetch(`/api/admin/sessions/{{ s.id }}/a3p/trainer-link`,{method:'POST'});const j=await resp.json();if(!resp.ok||!j.ok)throw new Error(j.error); if(r.trainerLink)r.trainerLink.value=j.url||''; if(r.trainerStatus)r.trainerStatus.textContent=j.status?.label||'En attente'}catch(e){showError(e)}}); r.copyLink?.addEventListener('click',()=>navigator.clipboard?.writeText(r.trainerLink?.value||'')); r.sendLink?.addEventListener('click',async()=>{try{const resp=await fetch(`/api/admin/sessions/{{ s.id }}/a3p/trainer-link/send`,{method:'POST'});const j=await resp.json();if(!resp.ok||!j.ok)throw new Error(j.error); if(r.trainerStatus)r.trainerStatus.textContent=j.status?.label||'Envoyé'}catch(e){showError(e)}}); r.validateTrainer?.addEventListener('click',async()=>{try{const resp=await fetch(`/api/admin/sessions/{{ s.id }}/a3p/trainer-modules/validate`,{method:'POST'});const j=await resp.json();if(!resp.ok||!j.ok)throw new Error((j.errors||[]).join('\n')||j.error); if(r.trainerStatus)r.trainerStatus.textContent=j.status?.label||'Validé'; await loadState();}catch(e){showError(e)}}); await loadState();}
+{% if s.date_debut == '2027-01-19' and s.date_fin == '2027-03-16' and not s.a3pPlanningData %}
+// Import ponctuel au format [session, salle, ...[date, formateur, créneaux]].
+// L'empreinte limite cette reprise au tableau relu. La génération reste manuelle.
+$('a3pLoadApproved')?.addEventListener('click', async () => {
+  try {
+    const raw = $('a3pApprovedRows').value.trim();
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    const hash = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+    if (hash !== '6ad6c72813bd8393f07a87c66c76a00f30cf395c8ba777997e6a45edb6a548fd')
+      throw new Error('Les créneaux ne correspondent pas au planning validé.');
+    const [sid, room, ...rows] = JSON.parse(raw);
+    const st = state(), cfg = st.scheduleConfig;
+    if (sid !== {{ s.id|tojson }} || cfg.startDate !== rows[0][0] || cfg.endDate !== rows.at(-1)[0] ||
+        cfg.examDate !== '2027-03-17' || a3pPreview.length || totalManualMinutes() || a3pEditing)
+      throw new Error('Vérifiez la session, ses dates et les affectations existantes.');
+    const lockedModules = Object.fromEntries(manualCodes.map(code => [code, []]));
+    const planning = rows.map(([date, trainer, periods]) => {
+      const slots = periods.map(([start, end, code]) => {
+        const durationMinutes = minutes(end) - minutes(start);
+        if (manualCodes.includes(code)) lockedModules[code].push({date, start, end, durationMinutes});
+        const title = code === 'UV6A' ? 'Déplacements et accompagnements' : moduleByCode(code)[1];
+        return {start, end, code, title, trainer, room, durationMinutes, duration: durationMinutes/60,
+                placementMode:'manuel', locked:true};
+      });
+      const dayStart = slots[0].start, dayEnd = slots.at(-1).end;
+      const split = slots.findIndex((s, i) => i > 0 && s.start !== slots[i-1].end);
+      return {date, trainer, slots, training:true, dayStart, dayEnd, totalMinutes:480, totalHours:8,
+              morningStart:dayStart, morningEnd:slots[split-1].end, afternoonStart:slots[split].start, afternoonEnd:dayEnd};
+    });
+    const days = planning.map(({date, dayStart, dayEnd}) => ({date, dayStart, dayEnd, training:true}));
+    const scheduleConfig = {...cfg, room, days, lockedModules};
+    if (!canGenerateA3pDocuments({scheduleConfig, planning})) throw new Error('Modules ou durées à contrôler.');
+    hideError();
+    applyState({...st, scheduleConfig, days, preview:planning, planning, currentStep:3});
+    $('a3pApprovedRows').value = '';
+    $('a3pImportApproved').open = false;
+  } catch (error) { showError(error); }
+});
+{% endif %}
 document.addEventListener('DOMContentLoaded',init);
 })();
 </script>
